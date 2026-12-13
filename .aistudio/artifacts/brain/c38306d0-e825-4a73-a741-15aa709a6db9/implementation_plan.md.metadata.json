@@ -1,0 +1,6 @@
+{
+  "summary":  "Comprehensive CinePick overhaul plan: IMDb-style floating 10-star + decimal rating modal with Rate/Remove actions, poster top-left + watchlist ribbon toggling Planned, clean card anatomy without bottom bar or Watched toggle, Metascore (M:) & Metascore Top 100 tab, chart-specific card views (Box Office Budget + Gross, IMDb Votes, RT Critics + Audience, Metascore Critics + User), richer Duel comparison data, SWR Search performance optimization, JSON backup & Firebase/Cloud SQL sync polish, and Warm Cinema Amber UI refinements.",
+  "updatedAt":  "2026-12-12T09:49:28.567041135Z",
+  "requestFeedback":  true,
+  "userFacing":  true
+}

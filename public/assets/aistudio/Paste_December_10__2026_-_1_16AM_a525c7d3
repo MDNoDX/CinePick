@@ -1,0 +1,1365 @@
+# CINEPICK — ADVANCED REFINEMENT & ENGINEERING MASTER PROMPT
+## Performance · Data Integrity · Localization · Duel · UI/UX · AI Intelligence
+
+You are continuing work on my EXISTING CinePick application.
+
+This is an incremental but comprehensive engineering and product refinement task.
+
+The project already exists, contains working features, and is connected to GitHub.
+
+Your task is to inspect the real implementation, identify the causes of the problems listed below, and improve the existing application.
+
+Do not build a separate application.
+
+Do not replace working functionality unnecessarily.
+
+Do not merely change CSS while ignoring architectural problems.
+
+You must work as a principal engineer, database architect, AI engineer, performance specialist, localization engineer, and senior product designer.
+
+**The objective is to make CinePick feel fast, intelligent, visually polished, predictable, and consistent across every interaction.**
+
+Take the time necessary. Correctness is more important than speed of implementation.
+
+---
+
+# 0. EXISTING PROJECT AUDIT
+
+Before changing anything, inspect the actual Git repository and application.
+
+Review:
+
+- Current Git branch and upstream.
+- Uncommitted user changes.
+- Database schema.
+- Existing movie entities.
+- Rating relationships.
+- Viewing-status implementation.
+- Movie list management.
+- Duel ranking logic.
+- Winner calculation.
+- API integrations.
+- Gemini integration.
+- Caching.
+- Search.
+- Assistant.
+- Localization.
+- Image loading.
+- Global state.
+- Modal state.
+- Existing design system.
+
+Use the actual source code to identify the cause of each issue.
+
+Do not make assumptions based on component names.
+
+Pay particular attention to unnecessary full-page data fetching and incorrect state synchronization.
+
+Preserve all existing useful implementations.
+
+Never delete user changes, expose credentials, overwrite environment files, or force-push to GitHub.
+
+---
+
+# 1. REMOVE STREAMING AVAILABILITY COMPLETELY
+
+I do not need the `Where to Watch` or `Watch Availability` feature.
+
+Remove this functionality from the entire application.
+
+Remove:
+
+- Watch Availability page sections.
+- Streaming-provider lists.
+- Netflix, Prime Video, and similar availability panels.
+- Provider badges.
+- Availability-related loading states.
+- Unnecessary availability API calls.
+- Availability settings.
+- Availability-related navigation and filters.
+- Associated UI descriptions.
+- Associated unused backend integrations.
+
+Do not leave invisible or unused requests running in the background.
+
+Do not remove unrelated movie data such as production companies or distribution information.
+
+The movie information pages should focus on the actual film, its credits, financial data, ratings, and cinematic information.
+
+---
+
+# 2. CRITICAL PERFORMANCE FIX — NEVER REFETCH EVERYTHING AFTER A LOCAL UPDATE
+
+This is one of the most important requirements.
+
+Currently, when something changes on a page, the application sometimes performs another complete movie-data retrieval.
+
+For example:
+
+- Rating a movie.
+- Liking a movie.
+- Changing a list.
+- Updating a small piece of information.
+- Opening or closing an interface element.
+
+These actions must not trigger unnecessary retrieval of all movie data.
+
+Investigate the existing cause and fix the architecture.
+
+## 2.1 Separate data domains
+
+Treat the following as independent data domains:
+
+1. Movie metadata.
+2. User ratings.
+3. Viewing status.
+4. List membership.
+5. Duel ranking.
+6. Duel history.
+7. User profile.
+8. Assistant conversations.
+9. Recommendation data.
+10. Movie translations.
+
+An update to one domain should not refresh unrelated domains.
+
+Example:
+
+When a user changes a personal rating:
+
+- Update the rating record.
+- Update that movie's personal rating in the currently visible list.
+- Update relevant personal statistics.
+- Update recommendation cache according to the required invalidation policy.
+
+Do NOT retrieve all TMDB movie details again.
+
+Do NOT reload the entire page.
+
+Do NOT refetch all cast members, posters, biographies, budgets, or box-office information.
+
+Do NOT recreate unrelated components.
+
+## 2.2 Query architecture
+
+Inspect the current data-fetching library and retain it if suitable.
+
+For example, if React Query or TanStack Query already exists, use it correctly.
+
+Implement independent query keys such as:
+
+- `movieMetadata(movieId, language)`
+- `movieRatings(movieId, userId)`
+- `userMovieState(movieId, userId)`
+- `userLists(userId)`
+- `listItems(listId)`
+- `duelSession(sessionId)`
+- `duelLeaderboard(sessionId)`
+- `profile(userId)`
+- `assistantConversations(userId)`
+- `recommendations(userId, profileVersion)`
+
+Use equivalent structures if the existing framework has another query system.
+
+## 2.3 Local mutations
+
+Use optimistic updates where safe.
+
+When a user updates one value:
+
+1. Update the local UI immediately.
+2. Send only the appropriate mutation request.
+3. Update the corresponding database record.
+4. Reconcile the response.
+5. Roll back the affected value if the request fails.
+
+Do not reload complete pages.
+
+Do not call `router.refresh()` unnecessarily.
+
+Do not use `window.location.reload()` for routine data updates.
+
+Do not invalidate the entire query cache.
+
+Invalidate only the exact data that depends on the changed value.
+
+## 2.4 Movie metadata cache
+
+Movie metadata is relatively independent from user interaction state.
+
+Keep it cached.
+
+Changing the user's rating must not invalidate movie credits or images.
+
+Changing list membership must not invalidate the movie's overview or financial records.
+
+Use separate cache policies for:
+
+- Movie metadata.
+- User-specific information.
+- Recommendation calculations.
+- Translated metadata.
+- External rating providers.
+
+If cached information is still useful, display it immediately.
+
+Background refresh should be selective and non-blocking.
+
+## 2.5 Acceptance test
+
+Open a movie detail page.
+
+Then change its personal rating.
+
+Only the corresponding user-rating data should change.
+
+The poster, backdrop, synopsis, cast, director, budget, box office, and external scores must remain visible without being searched and downloaded again.
+
+Repeat this test for every relevant local update.
+
+This requirement is mandatory.
+
+---
+
+# 3. PERSONAL RATING SYSTEM AND MOVIE STATE
+
+The personal rating must work consistently everywhere in the application.
+
+## 3.1 Three visible ratings
+
+Where movie ratings are displayed, use this order:
+
+1. My Rating.
+2. IMDb.
+3. Rotten Tomatoes.
+
+For example:
+
+`My 8.7 · IMDb 8.4 · RT 91%`
+
+In the Uzbek interface:
+
+`Mening bahom 8.7 · IMDb 8.4 · RT 91%`
+
+Use separate source-aware values.
+
+Do not merge ratings.
+
+Do not assume the Rotten Tomatoes score is available if it is not.
+
+## 3.2 Personal rating visibility
+
+My personal rating must also appear inside movie-list cards.
+
+It should not be visible only on the movie detail page.
+
+All relevant views must use the same shared rating record.
+
+If a movie has no personal rating and has not been marked as watched, display no invented personal score.
+
+When the user marks a movie as watched, unlock the personal rating action.
+
+If a movie is already watched but has not yet been rated, show a subtle `Baholash` action.
+
+A rated movie is necessarily considered watched.
+
+Use a single authoritative viewing-status model.
+
+Do not rely on a duplicated local array or an unreliable card-level boolean.
+
+## 3.3 Rating scale
+
+Use a decimal scale:
+
+`0.0–10.0`
+
+Increment:
+
+`0.1`
+
+Examples:
+
+- 5.6
+- 7.2
+- 8.7
+- 9.5
+
+Allow edits and removal.
+
+Persist changes immediately.
+
+## 3.4 Shared rating component
+
+Build a reusable rating component that works identically in:
+
+- Search cards.
+- Home recommendations.
+- Movie lists.
+- Duel-related details.
+- Movie detail pages.
+- Watched movies.
+- Profile rating history.
+
+The same movie and user must never show inconsistent personal scores in different components.
+
+Do not independently store separate copies of the same rating.
+
+## 3.5 Watched behavior
+
+A user must be able to mark a movie as watched.
+
+Once marked watched:
+
+- Enable personal rating.
+- Display the personal rating field.
+- Include the movie in watched statistics.
+- Make it available to recommendation analysis.
+- Preserve the information after list removal.
+
+Unmarking watched must trigger an intentional state transition.
+
+Do not accidentally erase the user's existing rating without an explicit action.
+
+If an existing rating is retained, clearly preserve it in the historical record.
+
+---
+
+# 4. DUEL — RANKING MUST CONTROL THE WINNER
+
+The current Duel winner logic needs correction.
+
+When I change the order of films in a Duel ranking, the Winner must change automatically.
+
+The first-ranked movie is always the current winner.
+
+## 4.1 Ranking order
+
+Allow the user to move movies up and down.
+
+You may implement:
+
+- Drag and drop.
+- Up/down movement controls.
+- Both, when the interface remains clean.
+
+Each ranking update must persist.
+
+## 4.2 Winner calculation
+
+The Winner must never be a separately maintained stale value.
+
+Derive it from the current ranking.
+
+Conceptually:
+
+```ts
+const winner = leaderboard[0] ?? null;
+```
+
+The actual implementation must use the application's real data structure.
+
+Whenever ranking order changes:
+
+1. Update the order immediately.
+2. Recalculate the Winner.
+3. Update the winner presentation.
+4. Persist the ranking.
+5. Synchronize the saved Duel result.
+
+The top-ranked movie must always be shown as Winner.
+
+If the list is empty, there is no Winner.
+
+If the order changes, the winner changes immediately.
+
+Do not display the previous winner while saving the new ranking.
+
+## 4.3 Data integrity
+
+Use an authoritative rank or position field.
+
+Prevent duplicate positions.
+
+Handle concurrent updates correctly where relevant.
+
+Use database transactions when necessary.
+
+Make ranking changes idempotent.
+
+## 4.4 Acceptance test
+
+Initial:
+
+1. Film A.
+2. Film B.
+3. Film C.
+
+Winner: Film A.
+
+Move Film C to first place.
+
+New order:
+
+1. Film C.
+2. Film A.
+3. Film B.
+
+Winner must immediately become Film C.
+
+Refresh the page.
+
+The same order and Winner must remain.
+
+---
+
+# 5. COMPLETE LOCALIZATION — STRICT UZBEK AND ENGLISH
+
+Localization is currently one of the biggest problems.
+
+The language selector changes some interface strings, but several movie fields and labels remain in the old language.
+
+This is unacceptable.
+
+Create a strict, end-to-end localization architecture.
+
+## 5.1 Supported languages
+
+Uzbek and English only for the primary interface.
+
+Uzbek:
+
+`uz`
+
+English:
+
+`en`
+
+Do not display language switching as `EN` and `UZ` text buttons.
+
+Use a clean globe icon.
+
+Clicking the globe should open a compact language-selection menu.
+
+## 5.2 Localization scope
+
+Every interface element must follow the selected language.
+
+Include:
+
+- All navigation.
+- All buttons.
+- All forms.
+- All dialogs.
+- All tooltips.
+- All dropdowns.
+- All error messages.
+- All loading states.
+- All empty states.
+- All notification text.
+- All movie metadata labels.
+- All cast roles.
+- All crew roles.
+- All award categories.
+- All award descriptions.
+- All financial labels.
+- All production terminology.
+- All Assistant responses.
+- All search results metadata.
+- All profile information.
+
+No accidental mixed-language text.
+
+## 5.3 Movie metadata localization
+
+When Uzbek is selected:
+
+- Use Uzbek movie titles where available.
+- Use Uzbek synopses where available.
+- Use Uzbek descriptions.
+- Use Uzbek genre labels.
+- Use Uzbek crew-role labels.
+- Use Uzbek awards terminology.
+- Use Uzbek movie certifications and metadata labels.
+- Translate sourced descriptive information when appropriate.
+
+When English is selected:
+
+- Use English equivalents.
+- Use English synopsis.
+- Use English descriptions.
+- Use English awards.
+- Use English genre names.
+- Use English credits terminology.
+
+Example:
+
+Uzbek:
+
+`Eng yaxshi film`
+
+English:
+
+`Best Picture`
+
+Example:
+
+Uzbek:
+
+`Eng yaxshi ikkinchi darajali aktyor`
+
+English:
+
+`Best Supporting Actor`
+
+Do not leave localized award names in Uzbek when the user switches to English.
+
+## 5.4 Translation hierarchy
+
+Use the following order:
+
+1. Official provider translation.
+2. Verified localized source.
+3. AI translation of a retrieved factual description.
+4. Clearly identified original-language fallback only when a translation cannot be obtained.
+
+Never fabricate metadata to fill a translation gap.
+
+When using Gemini for translation:
+
+- Translate existing information.
+- Preserve factual claims.
+- Preserve numbers, names, dates, and credits.
+- Do not create extra narrative details.
+- Save the translation.
+- Store its source and method.
+
+## 5.5 Proper names
+
+Names of actors, directors, writers, studios, and films must not be arbitrarily translated.
+
+Use their original or officially localized names.
+
+Translate descriptions, role labels, and surrounding text.
+
+## 5.6 Atomic language switching
+
+This is especially important.
+
+When the user switches languages, the application must not show a mixture such as:
+
+- English navigation.
+- Uzbek film overview.
+- English awards.
+- Uzbek production information.
+
+Language switching may take slightly longer when translated data has to be prepared.
+
+That is acceptable.
+
+Correctness is more important than instantaneous mixed-language rendering.
+
+Implement an atomic language transition:
+
+1. Detect the new language.
+2. Load or retrieve the relevant translated interface strings.
+3. Load or retrieve the movie metadata in that language.
+4. Load translations for relevant credits, awards, and supporting information.
+5. Validate the result.
+6. Apply the new language consistently.
+
+Do not commit a partially translated page.
+
+Where translated information is missing, use an appropriate localized loading state and a legitimate fallback strategy.
+
+Do not leave the previous language visible inside selected metadata fields.
+
+## 5.7 Translation caching
+
+Cache translations by:
+
+`entity ID + language + translation version`
+
+Do not translate the same biography or overview every time the user changes pages.
+
+Do not call Gemini repeatedly for already cached translations.
+
+Invalidate translations only when the source data or translation version genuinely changes.
+
+---
+
+# 6. HOME PAGE — EXACTLY SIX PERSONALIZED RECOMMENDATIONS
+
+Rebuild the home page.
+
+The current composition is disorganized.
+
+Create one coherent, clean, visually strong layout.
+
+## 6.1 Recommendation count
+
+Display exactly six personalized recommendations in the primary home recommendation section, provided six valid candidates are available.
+
+If fewer than six suitable candidates exist, display the available number honestly.
+
+Do not insert unrelated movies just to fill empty spaces.
+
+## 6.2 Personalization
+
+Recommendations must reflect:
+
+- Personal rating history.
+- Watched films.
+- Favorite genres.
+- Disliked genres.
+- Actors.
+- Directors.
+- Duel history.
+- Custom lists.
+- Viewing preferences.
+- Recent behavior.
+
+Use a hybrid AI and deterministic recommendation engine.
+
+Display a compatibility percentage only when it is derived from actual recommendation scoring.
+
+## 6.3 Movie artwork
+
+This requirement is strict:
+
+The home page recommendation section must show actual movie posters.
+
+Do not use a backdrop, cinematic frame, random movie still, or unrelated photograph behind the poster.
+
+Do not overlay a backdrop on top of the poster.
+
+Do not blend two movie images into one card.
+
+Each recommendation card must represent one movie with one clearly identifiable poster.
+
+Use the actual TMDB poster image path.
+
+Use appropriate poster aspect ratio.
+
+Do not stretch artwork.
+
+Do not create a blurred full-screen background behind the poster cards.
+
+Keep the artwork clean.
+
+## 6.4 Home layout
+
+Make the page visually balanced.
+
+Remove unnecessary explanatory headings and instruction paragraphs.
+
+Avoid multiple competing hero panels.
+
+Do not create numerous miniature content widgets.
+
+Use comfortable spacing and consistent card dimensions.
+
+The main objective of the home page is to make six useful personalized movie recommendations immediately accessible.
+
+The page should not require unnecessary scrolling before the actual movies become visible.
+
+## 6.5 Search area
+
+Search should be clearly prominent.
+
+Do not create a separate Search button immediately before or after the input.
+
+The Enter key is sufficient.
+
+Remove unnecessary explanatory text inside or around the search field.
+
+Use a clean search icon inside the input only if it improves usability.
+
+---
+
+# 7. REMOVE UNNECESSARY HOMEPAGE EXPLANATIONS
+
+The application contains unnecessary text such as instructions about what the user should do today or how to perform basic interactions.
+
+Remove these unnecessary explanations throughout the application.
+
+Do not show paragraphs such as:
+
+- "Bugun nima qilishingiz kerak..."
+- "Bu yerda filmlarni qo'shishingiz mumkin..."
+- "Quyidagi tugmani bosib..."
+- "Siz endi..."
+- Repeated section descriptions.
+- Long onboarding explanations.
+- Redundant feature introductions.
+
+The application should communicate through clear visual structure.
+
+Keep concise information that is genuinely necessary.
+
+Do not remove meaningful error messages or data attribution.
+
+---
+
+# 8. DUEL — LARGE CENTRAL SWIPE EXPERIENCE
+
+The Duel interface needs a stronger layout.
+
+The central comparison area must become the dominant visual element.
+
+## 8.1 Desktop layout
+
+Use three well-balanced regions:
+
+**Left: Active Queue**
+
+Display:
+
+- Active movies.
+- Their actual posters.
+- Current status.
+- Remaining candidates.
+- Access to the current list.
+
+**Center: Duel Arena**
+
+This must be the largest region.
+
+Display the actual movie posters prominently.
+
+The movie artwork must be immediately recognizable.
+
+Use large images, clear titles, and balanced proportions.
+
+The Duel experience must not be squeezed into a narrow center panel.
+
+**Right: Live Leaderboard**
+
+Display:
+
+- Ranked movies.
+- Their posters.
+- Current positions.
+- Personal or Duel-related scores as appropriate.
+- Current Winner.
+
+All three regions must share a coherent vertical alignment.
+
+The central arena must have the most visual emphasis.
+
+## 8.2 Remove textual direction buttons
+
+Remove:
+
+- `Choose Left`
+- `Choose Right`
+- Any equivalent large text direction buttons.
+
+The user must interact directly with the movie comparison.
+
+## 8.3 Swipe interaction
+
+Implement:
+
+- Swipe left.
+- Swipe right.
+- Click the left side of the comparison.
+- Click the right side of the comparison.
+
+The movie card or poster itself must remain the primary interactive surface.
+
+Do not display unnecessary large direction buttons.
+
+If click zones are used, make them intuitive and accessible.
+
+Do not block access to movie details.
+
+Support keyboard alternatives.
+
+## 8.4 Natural motion
+
+Make left and right transitions extremely smooth.
+
+During swipe:
+
+- Poster follows movement.
+- Rotation responds naturally.
+- The next movie appears underneath.
+- The previous movie exits beyond its side.
+- The animation does not pause between movies.
+- The layout does not jump.
+
+Use appropriate spring physics.
+
+Prevent accidental double selection.
+
+Handle interrupted gestures.
+
+Preserve swipe history and undo.
+
+## 8.5 Mobile
+
+On mobile:
+
+- Show the active movie prominently.
+- Place the queue and leaderboard in accessible secondary views.
+- Support natural horizontal gestures.
+- Preserve usable hit areas.
+- Avoid overflow.
+- Avoid tiny posters.
+
+---
+
+# 9. MOVIE RESEARCH — ASSISTANT MUST UNDERSTAND THE ACTUAL FILM
+
+Assistant must become considerably better at retrieving and explaining movie information.
+
+When I ask about a particular film, it must provide a detailed, accurate, and structured answer based on real data.
+
+It must not generate a generic paragraph from its general model knowledge alone.
+
+## 9.1 Research pipeline
+
+When the user asks about a movie:
+
+1. Identify the correct movie.
+2. Resolve ambiguous titles.
+3. Retrieve the movie's actual metadata.
+4. Retrieve the available financial information.
+5. Retrieve ratings.
+6. Retrieve director and cast.
+7. Retrieve writer credits.
+8. Retrieve awards where available.
+9. Retrieve additional sourced information.
+10. Build a clean structured research context.
+11. Send relevant facts to Gemini.
+12. Validate the generated response.
+13. Display the answer in the selected language.
+
+## 9.2 Available research sections
+
+Where reliable information exists, provide:
+
+- Film overview.
+- Detailed plot summary.
+- Spoiler-free explanation.
+- Optional spoiler analysis.
+- Main conflict.
+- Themes.
+- Character motivations.
+- Director.
+- Screenwriters.
+- Main cast.
+- Acting performances.
+- Production background.
+- Budget.
+- Domestic box office.
+- International box office.
+- Worldwide gross.
+- Awards.
+- Nominations.
+- IMDb score.
+- TMDB score.
+- Rotten Tomatoes Critics.
+- Rotten Tomatoes Audience.
+- Metascore.
+- Release history.
+- Production companies.
+- Verified interesting facts.
+
+Do not force every section to appear when information is unavailable.
+
+## 9.3 Source-backed facts
+
+Keep source information with every external fact.
+
+Do not fabricate:
+
+- Awards.
+- Nominations.
+- Budget.
+- Box office.
+- Actor biographies.
+- Director details.
+- Ratings.
+- Release dates.
+
+When sources disagree, explain the discrepancy.
+
+When a value is estimated, label it as an estimate.
+
+## 9.4 AI analysis
+
+Assistant should clearly distinguish:
+
+- Verified factual information.
+- AI interpretation.
+- Critical analysis.
+- Personal recommendation.
+
+For example:
+
+`Tasdiqlangan ma'lumot`
+
+`AI tahlili`
+
+`Mening fikrimcha, filmning eng kuchli jihati...`
+
+Do not present AI interpretation as a sourced historical fact.
+
+## 9.5 Spoiler control
+
+When discussing a movie:
+
+- Start with spoiler-free information.
+- Avoid revealing the ending without permission.
+- Provide an explicit option for detailed spoiler analysis.
+- Preserve the current conversation context.
+
+## 9.6 Conversation persistence
+
+Save conversations.
+
+Make sure each chat remembers its previous context.
+
+Use compact conversation summaries when the history becomes large.
+
+Do not resend the entire movie database or unrelated past conversations.
+
+---
+
+# 10. IMAGE LOADING AND MOVIE DETAIL PERFORMANCE
+
+Movie images currently load too slowly.
+
+Improve image performance without sacrificing quality.
+
+## 10.1 Poster loading
+
+Use the appropriate TMDB image sizes.
+
+Do not request original-size images for every small card.
+
+Use responsive sources and suitable resolutions.
+
+## 10.2 Detail imagery
+
+When opening movie details:
+
+- Show the main poster quickly.
+- Load the main backdrop efficiently.
+- Lazy-load secondary gallery images.
+- Preload only the next likely image.
+- Avoid loading every photograph immediately.
+
+## 10.3 Image caching
+
+Use reliable browser and server caching where appropriate.
+
+Avoid requesting the same poster repeatedly.
+
+Do not generate new image URLs unnecessarily.
+
+Keep stable image references.
+
+Use correct dimensions to prevent layout shifts.
+
+Use appropriate `sizes`, `srcset`, loading priority, and `object-fit`.
+
+## 10.4 Image viewer
+
+When opening a larger image:
+
+- Display the selected image immediately where cached.
+- Load higher resolution progressively.
+- Provide smooth opening and closing transitions.
+- Support keyboard close.
+- Preserve correct image proportions.
+
+Do not block the entire page while a gallery loads.
+
+---
+
+# 11. VISUAL DESIGN — REFINED GRADIENTS AND PREMIUM COLORS
+
+The previous redesign did not sufficiently improve gradient quality.
+
+The interface should not look flat or monotonous.
+
+Implement an intentional gradient system.
+
+## 11.1 Design language
+
+Use a refined, premium visual identity with:
+
+- Carefully selected dark and light base surfaces.
+- Luminous accent gradients.
+- Subtle radial lighting.
+- Layered backgrounds.
+- Refined border highlights.
+- Clear typography.
+- Controlled color contrast.
+
+Avoid excessive neon.
+
+Avoid random rainbow gradients.
+
+Do not apply gradients to every component.
+
+## 11.2 Gradient use
+
+Use gradients selectively on:
+
+- Hero sections.
+- Primary actions.
+- Focused movie elements.
+- Active navigation indicators.
+- Duel arena highlights.
+- Assistant accent states.
+- Subtle ambient background lighting.
+
+Gradients should look intentional and sophisticated.
+
+Use the same visual palette across the application.
+
+## 11.3 Two themes
+
+Dark and light must both receive dedicated gradients.
+
+Do not make the light theme look like an unfinished dark theme inversion.
+
+Test every page in both modes.
+
+## 11.4 Icons and header
+
+The current top panel and certain icons are too small.
+
+Improve:
+
+- Header height.
+- Navigation text size.
+- Icon size.
+- Click target dimensions.
+- Button padding.
+- Search visibility.
+- Dropdown controls.
+- Profile action.
+
+Make them comfortably readable without making the header oversized.
+
+---
+
+# 12. LANGUAGE SELECTOR
+
+Remove visible `EN` and `UZ` language buttons.
+
+Use a globe icon.
+
+When clicked:
+
+- Open a compact language menu.
+- Display `O'zbekcha`.
+- Display `English`.
+- Show the active language clearly.
+- Close the menu after selection.
+
+Keep the selector accessible.
+
+The globe icon should be large enough to identify.
+
+Do not place the language control too close to the edge of its container.
+
+Persist the language preference.
+
+Apply the atomic localization process described earlier.
+
+---
+
+# 13. REMOVE DATA AND UI DUPLICATION
+
+Inspect the entire codebase.
+
+Look for duplicated:
+
+- Rating components.
+- Movie cards.
+- Movie metadata.
+- Search results.
+- Modal state.
+- Translation logic.
+- Loading states.
+- API calls.
+- List mutations.
+- User profile state.
+
+Centralize logic where appropriate.
+
+Avoid creating separate inconsistent implementations of the same feature.
+
+For example, a personal rating shown in Home and Duel must originate from the same underlying rating record.
+
+A movie poster must use the same normalized image information wherever it appears.
+
+A user-language change must use one shared localization context.
+
+---
+
+# 14. BACKEND AND DATABASE VALIDATION
+
+Inspect database relationships.
+
+Ensure the following entities remain independent:
+
+- Movie metadata.
+- Personal rating.
+- Watch state.
+- List membership.
+- Duel position.
+- Duel winner.
+- Assistant messages.
+- Translated metadata.
+
+Do not place all user state inside one large JSON field without a strong reason.
+
+Use explicit foreign keys, indexes, and unique constraints.
+
+Use transactions where necessary.
+
+Make mutations idempotent.
+
+Check for duplicate requests.
+
+Do not allow a failed request to silently corrupt the current user state.
+
+Preserve existing data during migrations.
+
+Test the migration path before applying destructive changes.
+
+---
+
+# 15. RESPONSIVE AND ACCESSIBLE INTERACTIONS
+
+Every interface must work on:
+
+- Large desktop.
+- MacBook laptop.
+- Tablet.
+- Mobile.
+
+Pay special attention to:
+
+- Duel panels.
+- Poster dimensions.
+- Rating controls.
+- Language selector.
+- Profile menu.
+- Search suggestions.
+- Assistant composer.
+- Image viewer.
+- List menus.
+
+Do not create excessively small clickable elements.
+
+Support keyboard navigation.
+
+Use visible focus states.
+
+Support reduced motion.
+
+Do not rely on color alone to communicate movie status.
+
+---
+
+# 16. AUTOMATED TESTING AND REAL BROWSER INSPECTION
+
+After implementation, test the actual application.
+
+Do not declare success just because TypeScript compiles.
+
+### Performance
+
+Measure:
+
+- Initial page load.
+- Search response.
+- Movie-detail response.
+- Rating update.
+- List update.
+- Language switch.
+- Image loading.
+- Assistant first-token latency.
+
+Verify that rating updates do not trigger full metadata retrieval.
+
+### Data correctness
+
+Verify:
+
+- Personal rating.
+- IMDb rating.
+- RT Critics.
+- RT Audience.
+- Watched state.
+- List membership.
+- Duel ranking.
+- Winner calculation.
+- Budget.
+- Box office.
+- Actor images.
+
+### Localization
+
+Test every major page in Uzbek.
+
+Then test every major page in English.
+
+Check all visible text, including:
+
+- Awards.
+- Cast roles.
+- Director descriptions.
+- Writer roles.
+- Movie descriptions.
+- Financial labels.
+- Status labels.
+- Loading messages.
+
+Do not stop after checking navigation labels.
+
+### Duel
+
+Change ranking order.
+
+Verify that the Winner changes to the first-ranked movie.
+
+Refresh.
+
+Verify persistence.
+
+### Images
+
+Verify actual posters, not backdrop substitutions.
+
+Test lazy loading.
+
+Test image modal opening.
+
+### Visual testing
+
+Inspect screenshots at:
+
+- 1920×1080.
+- 1440×900.
+- 1366×768.
+- 1280×800.
+- 768×1024.
+- 390×844.
+
+Test both themes.
+
+Correct any:
+
+- Overflow.
+- Misalignment.
+- Incorrect image crop.
+- Tiny controls.
+- Poor proportions.
+- Unnecessary empty spaces.
+- Incorrect dropdown arrows.
+- Layout shifts.
+- Mixed-language content.
+
+Run available lint, type checking, tests, and production build.
+
+---
+
+# 17. GITHUB DELIVERY
+
+Preserve the existing repository.
+
+Before pushing:
+
+- Inspect Git status.
+- Review all changes.
+- Check `.env.local`.
+- Check all credentials.
+- Run `git diff --check`.
+- Run tests.
+- Run production build.
+- Review migrations.
+
+Create a descriptive commit:
+
+`fix: improve movie data consistency, duel ranking and performance`
+
+Push to the correct existing upstream branch.
+
+Never force-push.
+
+Never discard existing user changes.
+
+Verify the remote commit hash.
+
+If authentication or permissions prevent pushing, explain the actual blocker.
+
+---
+
+# 18. FINAL ACCEPTANCE CRITERIA
+
+The work is complete only when:
+
+- [ ] Streaming availability functionality is removed.
+- [ ] Small updates no longer trigger complete movie metadata retrieval.
+- [ ] Movie cards display personal ratings.
+- [ ] Personal rating uses decimal precision.
+- [ ] Watched state correctly controls rating availability.
+- [ ] Personal ratings persist after list removal.
+- [ ] Duel ranking determines the current Winner.
+- [ ] Winner changes when list order changes.
+- [ ] The home page has six personalized recommendations when available.
+- [ ] Home recommendations display actual movie posters only.
+- [ ] Search has no redundant submit button.
+- [ ] Duel has a large central movie comparison area.
+- [ ] Active Queue and Live Leaderboard occupy the side regions.
+- [ ] Duel supports smooth left/right swipes.
+- [ ] Redundant Choose Left/Choose Right buttons are removed.
+- [ ] Assistant has a clean, unified interface.
+- [ ] Movie research uses actual retrieved information.
+- [ ] Uzbek interface and metadata are consistent.
+- [ ] English interface and metadata are consistent.
+- [ ] Awards and nominations are localized.
+- [ ] Globe icon controls language.
+- [ ] Dark and light themes are properly implemented.
+- [ ] Gradients look intentional and refined.
+- [ ] Movie images load efficiently.
+- [ ] No unnecessary full-page loading remains.
+- [ ] All essential browser interactions work.
+- [ ] Production build succeeds.
+- [ ] Git changes are committed and pushed, with confirmation.
+
+# FINAL INSTRUCTION
+
+Do not treat these requirements as isolated UI changes.
+
+The real objective is to establish one reliable architecture behind the entire product.
+
+A personal rating must remain consistent everywhere.
+
+A movie must retain its history when removed from a list.
+
+A Duel winner must always reflect the current ranking.
+
+A local update must never trigger unrelated metadata retrieval.
+
+A language switch must never leave a mixed-language screen.
+
+An image must always represent the correct movie.
+
+An AI answer must be based on actual retrieved information.
+
+A visual interaction must remain smooth and predictable.
+
+Inspect, diagnose, implement, measure, test, refine, and verify.
+
+Do not stop at a visually improved screen.
+
+**Deliver a complete, coherent, reliable CinePick application.**

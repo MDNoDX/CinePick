@@ -1,0 +1,307 @@
+import React, { useState } from 'react';
+import { Award, Check, Info, Plus, Star } from 'lucide-react';
+import type { DiscoverFilters, MovieList, MovieSummary, MovieUserState } from '../../types/movie';
+import {
+  formatLanguageLabel,
+  formatMoneyCompact,
+  formatRuntimeEn,
+  formatVoteCountCompact,
+  getMetacriticRating,
+  getMetacriticUserRating,
+  getPrimaryRating,
+  getRottenTomatoesAudienceRating,
+  getRottenTomatoesRating,
+} from '../../lib/assets';
+import { type AppLanguage, COPY, getGenreLineLocalized } from '../../lib/i18n';
+import {
+  ImdbBadge,
+  MetascoreBadge,
+  PopcornmeterBadge,
+  RottenTomatoesCriticsBadge,
+  StudioRatingStrip,
+} from '../common/StudioRatingBadges';
+import { ImdbRatingModal } from '../common/ImdbRatingModal';
+import { MovieArtwork } from './MovieArtwork';
+
+interface MovieChartRowProps {
+  movie: MovieSummary;
+  rank: number;
+  chartCategory: DiscoverFilters['category'];
+  lang: AppLanguage;
+  lists: MovieList[];
+  userState: MovieUserState | null;
+  userRating: number | null;
+  isSelected: boolean;
+  onAdd: (movie: MovieSummary, targetListId?: string) => void;
+  onRemove: (movieId: string, listId?: string) => void;
+  onTogglePlanned?: (movie: MovieSummary) => void;
+  onOpenDetails: (movieId: string) => void;
+  onRateDecimal: (movie: MovieSummary, rating: number | null) => void;
+}
+
+export function MovieChartRow({
+  movie,
+  rank,
+  chartCategory,
+  lang,
+  lists,
+  userState,
+  userRating,
+  isSelected,
+  onAdd,
+  onRemove,
+  onTogglePlanned,
+  onOpenDetails,
+  onRateDecimal,
+}: MovieChartRowProps) {
+  const t = COPY[lang];
+  const [ratingModalOpen, setRatingModalOpen] = useState(false);
+
+  const effectiveRating = userState?.personalRating ?? userRating;
+  const isPlanned = isSelected;
+
+  const imdb = getPrimaryRating(movie);
+  const rtCritics = getRottenTomatoesRating(movie);
+  const rtAudience = getRottenTomatoesAudienceRating(movie);
+  const metascore = getMetacriticRating(movie);
+  const metaUser = getMetacriticUserRating(movie);
+
+  const handleRibbonToggle = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (onTogglePlanned) {
+      onTogglePlanned(movie);
+      return;
+    }
+    if (isSelected && onRemove) {
+      onRemove(movie.id);
+    } else {
+      onAdd(movie);
+    }
+  };
+
+  const rankColorClass =
+    rank === 1
+      ? 'border-[#F5C518] bg-[#F5C518]/15 text-[#F5C518]'
+      : rank === 2
+      ? 'border-slate-300 bg-slate-300/15 text-slate-200'
+      : rank === 3
+      ? 'border-amber-600 bg-amber-600/15 text-amber-400'
+      : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)]';
+
+  const budgetDisplay =
+    typeof movie.budgetAmount === 'number' && movie.budgetAmount > 0
+      ? formatMoneyCompact(movie.budgetAmount, lang)
+      : movie.budgetUndisclosed
+      ? t.common.undisclosed
+      : null;
+
+  const boxOfficeDisplay =
+    typeof movie.boxOfficeAmount === 'number' && movie.boxOfficeAmount > 0
+      ? formatMoneyCompact(movie.boxOfficeAmount, lang)
+      : null;
+
+  return (
+    <>
+      <div className="cp-surface group relative flex flex-col gap-3 rounded-xl p-3.5 sm:flex-row sm:items-center sm:justify-between transition-all hover:border-[var(--border-strong)]">
+        {/* Left Side: Rank + Poster Thumbnail + Film Details */}
+        <div className="flex min-w-0 flex-1 items-start gap-3 sm:items-center">
+          {/* Rank Badge */}
+          <div
+            className={`font-mono-num flex h-8 w-8 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-lg border text-xs sm:text-sm font-black shadow-xs ${rankColorClass}`}
+          >
+            #{rank}
+          </div>
+
+          {/* Poster with Ribbon */}
+          <div className="relative h-16 w-12 sm:h-20 sm:w-14 shrink-0 overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)]">
+            <button
+              type="button"
+              onClick={() => onOpenDetails(movie.id)}
+              className="block h-full w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              aria-label={movie.title}
+            >
+              <MovieArtwork
+                src={movie.posterPath || movie.backdropPath}
+                imdbId={movie.imdbId}
+                alt={movie.title}
+                variant="poster"
+                compact={true}
+                className="h-full w-full object-cover"
+              />
+            </button>
+
+            {/* Corner Ribbon */}
+            <button
+              type="button"
+              onClick={handleRibbonToggle}
+              title={isPlanned ? t.common.removeFromPlannedTitle : t.common.addToPlannedTitle}
+              className="absolute left-0 top-0 z-10 flex h-7 w-6 items-start justify-center pt-0.5 transition-transform hover:scale-110"
+            >
+              <svg viewBox="0 0 28 36" aria-hidden="true" className="absolute inset-0 h-full w-full">
+                <path
+                  d="M0 0 H28 V35 L14 27 L0 35 Z"
+                  fill={isPlanned ? 'var(--accent)' : 'rgba(14, 15, 20, 0.88)'}
+                  stroke="rgba(255,255,255,0.2)"
+                  strokeWidth="1"
+                />
+              </svg>
+              {isPlanned ? (
+                <Check className="relative z-10 h-3 w-3 stroke-[3] text-[var(--accent-ink)]" />
+              ) : (
+                <Plus className="relative z-10 h-3 w-3 stroke-[2.5] text-white" />
+              )}
+            </button>
+          </div>
+
+          {/* Film Metadata & Dynamic Ratings */}
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => onOpenDetails(movie.id)}
+                className="truncate text-left font-display text-sm sm:text-base font-bold text-[var(--text-primary)] hover:text-[var(--accent)] transition-colors"
+              >
+                {movie.title}
+              </button>
+              {movie.releaseYear && (
+                <span className="font-mono-num text-xs text-[var(--text-muted)]">
+                  ({movie.releaseYear})
+                </span>
+              )}
+              {movie.runtime && (
+                <span className="font-mono-num text-xs text-[var(--text-muted)]">
+                  · {formatRuntimeEn(movie.runtime)}
+                </span>
+              )}
+              {movie.genres.length > 0 && (
+                <span className="hidden md:inline text-xs text-[var(--text-muted)]">
+                  · {getGenreLineLocalized(movie.genres, lang, 2)}
+                </span>
+              )}
+            </div>
+
+            {/* Provider-specific details depending on chartCategory */}
+            {chartCategory === 'metascore_top_100' ? (
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                {metascore?.value != null && (
+                  <MetascoreBadge
+                    score={metascore.value}
+                    userScore={metaUser?.value}
+                    reviewCount={metascore.breakdown?.reviewCount}
+                  />
+                )}
+                {metascore?.breakdown?.sentiment && (
+                  <span className="text-[11px] font-medium text-emerald-400">
+                    {metascore.breakdown.sentiment}
+                  </span>
+                )}
+                {imdb?.value != null && <ImdbBadge score={imdb.value} voteCount={imdb.voteCount} lang={lang} />}
+                {rtCritics?.value != null && (
+                  <RottenTomatoesCriticsBadge score={rtCritics.value} isCertified={Boolean(rtCritics.breakdown?.certified)} />
+                )}
+              </div>
+            ) : chartCategory === 'rotten_tomatoes' ? (
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                {rtCritics?.value != null && (
+                  <RottenTomatoesCriticsBadge
+                    score={rtCritics.value}
+                    isCertified={Boolean(rtCritics.breakdown?.certified)}
+                    reviewCount={rtCritics.breakdown?.reviewCount}
+                  />
+                )}
+                {rtAudience?.value != null && (
+                  <PopcornmeterBadge score={rtAudience.value} reviewCount={rtAudience.voteCount} />
+                )}
+                {imdb?.value != null && <ImdbBadge score={imdb.value} voteCount={imdb.voteCount} lang={lang} />}
+                {metascore?.value != null && <MetascoreBadge score={metascore.value} userScore={metaUser?.value} />}
+              </div>
+            ) : chartCategory === 'box_office_top_100' ? (
+              <div className="flex flex-wrap items-center gap-2.5 pt-0.5">
+                {boxOfficeDisplay && (
+                  <span className="font-mono-num text-xs font-bold text-emerald-400">
+                    Kassa: {boxOfficeDisplay}
+                  </span>
+                )}
+                {budgetDisplay && (
+                  <span className="font-mono-num text-xs text-[var(--text-muted)]">
+                    Byudjet: {budgetDisplay}
+                  </span>
+                )}
+                {imdb?.value != null && <ImdbBadge score={imdb.value} voteCount={imdb.voteCount} lang={lang} />}
+                {rtCritics?.value != null && (
+                  <RottenTomatoesCriticsBadge score={rtCritics.value} isCertified={Boolean(rtCritics.breakdown?.certified)} />
+                )}
+              </div>
+            ) : (
+              /* IMDb / Top Rated: Show all authentic badges */
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                {imdb?.value != null && <ImdbBadge score={imdb.value} voteCount={imdb.voteCount} lang={lang} />}
+                {rtCritics?.value != null && (
+                  <RottenTomatoesCriticsBadge
+                    score={rtCritics.value}
+                    isCertified={Boolean(rtCritics.breakdown?.certified)}
+                    reviewCount={rtCritics.breakdown?.reviewCount}
+                  />
+                )}
+                {rtAudience?.value != null && <PopcornmeterBadge score={rtAudience.value} />}
+                {metascore?.value != null && <MetascoreBadge score={metascore.value} userScore={metaUser?.value} />}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Right Side: Interactive Rate, Watchlist, Details Buttons */}
+        <div className="flex items-center gap-2 shrink-0 justify-end pt-2 sm:pt-0 border-t border-[var(--border-subtle)] sm:border-t-0">
+          <button
+            type="button"
+            onClick={() => setRatingModalOpen(true)}
+            className={`font-mono-num inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border px-3 py-1 text-xs font-semibold transition-colors ${
+              typeof effectiveRating === 'number'
+                ? 'border-[var(--accent)]/50 bg-[var(--accent-soft)] text-[var(--accent)]'
+                : 'border-[var(--border-subtle)] bg-[var(--bg-inset)] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            <Star
+              className={`h-3.5 w-3.5 ${
+                typeof effectiveRating === 'number' ? 'fill-[var(--accent)] text-[var(--accent)]' : ''
+              }`}
+            />
+            <span>{typeof effectiveRating === 'number' ? `${effectiveRating.toFixed(1)}/10` : t.common.rateCta}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleRibbonToggle}
+            className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg px-3 py-1 text-xs font-semibold transition-colors ${
+              isPlanned
+                ? 'border border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                : 'cp-accent-btn'
+            }`}
+          >
+            {isPlanned ? <Check className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+            <span className="hidden md:inline">{isPlanned ? t.common.added : t.common.add}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onOpenDetails(movie.id)}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)] hover:border-[var(--accent)] hover:text-[var(--text-primary)]"
+            aria-label={t.common.moreInfo}
+          >
+            <Info className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+
+      <ImdbRatingModal
+        open={ratingModalOpen}
+        title={movie.title}
+        releaseYear={movie.releaseYear}
+        initialRating={effectiveRating}
+        lang={lang}
+        onClose={() => setRatingModalOpen(false)}
+        onCommit={(score) => onRateDecimal(movie, score)}
+      />
+    </>
+  );
+}

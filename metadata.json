@@ -1,0 +1,6 @@
+{
+  "name": "CinePick",
+  "description": "Cinema discovery, smooth head-to-head duel ranking, 0.0–10.0 decimal rating, and taste-aware Assistant workspace.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

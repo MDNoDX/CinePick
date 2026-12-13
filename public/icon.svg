@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="cpGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#7354ff" />
+      <stop offset="50%" stop-color="#e85e92" />
+      <stop offset="100%" stop-color="#eb603c" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="#0c0c10" />
+  <path
+    d="M 340 140 C 270 90, 160 120, 130 200 C 100 280, 150 390, 240 400 C 310 408, 370 350, 370 350 L 320 300 C 320 300, 280 340, 230 330 C 180 320, 160 260, 180 220 C 200 180, 270 165, 310 190 Z"
+    fill="url(#cpGrad)"
+  />
+  <polygon points="330,195 385,245 330,295" fill="#faf7f1" />
+</svg>
