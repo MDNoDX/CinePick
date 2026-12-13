@@ -432,7 +432,7 @@ export default function App() {
       {/* Theme-aware Toast Feedback */}
       <div
         aria-live="polite"
-        className="pointer-events-none fixed bottom-16 right-4 z-50 flex flex-col gap-2 md:bottom-5"
+        className="pointer-events-none fixed bottom-16 right-4 z-(--z-toast) flex flex-col gap-2 md:bottom-5"
       >
         {store.toasts.map((toast) => (
           <div

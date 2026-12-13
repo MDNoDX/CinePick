@@ -207,7 +207,7 @@ export function DecimalRating10({
                     setDraftText(preset.toFixed(1));
                     applyValue(preset);
                   }}
-                  className={`font-mono-num rounded-md px-2 py-0.5 text-[11px] font-semibold transition-colors ${
+                  className={`font-mono-num rounded-md px-2 py-0.5 text-xs font-semibold transition-colors ${
                     active
                       ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
                       : 'border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--text-primary)]'
@@ -222,7 +222,7 @@ export function DecimalRating10({
           {requireSave && (
             <div className="flex items-center gap-2 ml-auto">
               {isDirty && value !== null && activeValue !== null && (
-                <span className="font-mono-num text-[11px] font-semibold text-[var(--text-muted)]">
+                <span className="font-mono-num text-xs font-semibold text-[var(--text-muted)]">
                   {value.toFixed(1)} → <span className="text-[var(--accent)]">{activeValue.toFixed(1)}</span>
                 </span>
               )}

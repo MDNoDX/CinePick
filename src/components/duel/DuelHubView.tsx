@@ -199,7 +199,7 @@ export function DuelHubView({
                 }`}
               >
                 <span>{list.name}</span>
-                <span className="font-mono-num text-[11px] font-semibold text-[var(--accent)]">
+                <span className="font-mono-num text-xs font-semibold text-[var(--accent)]">
                   ({list.items.length})
                 </span>
                 {list.rankedIds.length > 0 && <Trophy className="h-3.5 w-3.5 text-[var(--accent)]" />}
@@ -317,7 +317,7 @@ export function DuelHubView({
               </button>
             </div>
             {selection.length >= 2 && (
-              <p className="text-[11px] text-[var(--text-muted)]">
+              <p className="text-xs text-[var(--text-muted)]">
                 {(duelMode === 'winner_only' ? t.swipe.modeWinnerHint : t.swipe.modeFullHint)
                   .replace('{total}', String(selection.length))
                   .replace('{max}', String(getWorstCasePicksForCount(selection.length, duelMode)))}
@@ -509,7 +509,7 @@ export function DuelHubView({
                         {m.title}
                       </button>
                       {rankPos === 1 && (
-                        <span className="text-[11px] font-semibold text-[var(--accent)]">
+                        <span className="text-xs font-semibold text-[var(--accent)]">
                           {t.mylist.winnerBadge}
                         </span>
                       )}
@@ -525,7 +525,7 @@ export function DuelHubView({
                     )}
 
                     {awardsText && (
-                      <p className="flex items-center gap-1 truncate text-[11px] text-[var(--accent)]">
+                      <p className="flex items-center gap-1 truncate text-xs text-[var(--accent)]">
                         <Award className="h-3 w-3 shrink-0" />
                         <span className="truncate">{awardsText}</span>
                       </p>
@@ -594,7 +594,7 @@ export function DuelHubView({
                     {rec.winnerTitle ? `Winner: ${rec.winnerTitle}` : `${rec.rankedIds.length} ranked`}
                   </p>
                 </div>
-                <span className="font-mono-num shrink-0 text-[11px] text-[var(--text-muted)]">
+                <span className="font-mono-num shrink-0 text-xs text-[var(--text-muted)]">
                   {new Date(rec.completedAt || rec.updatedAt).toLocaleDateString()}
                 </span>
               </div>

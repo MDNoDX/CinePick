@@ -154,7 +154,7 @@ export function AddCustomMovieModal({
       role="dialog"
       aria-modal="true"
       aria-label={t.customModal.title}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-(--z-modal) flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -204,7 +204,7 @@ export function AddCustomMovieModal({
                 <span>{t.customModal.autoFill}</span>
               </button>
             </div>
-            {enrichNote && <p className="text-[11px] text-[var(--accent)]">{enrichNote}</p>}
+            {enrichNote && <p className="text-xs text-[var(--accent)]">{enrichNote}</p>}
           </div>
 
           <div className="grid grid-cols-2 gap-3">

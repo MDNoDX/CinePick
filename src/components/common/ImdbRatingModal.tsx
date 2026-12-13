@@ -68,7 +68,7 @@ export function ImdbRatingModal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[150] flex items-center justify-center bg-black/75 px-4 backdrop-blur-sm animate-fade-in"
+      className="fixed inset-0 z-(--z-modal-top) flex items-center justify-center bg-black/75 px-4 backdrop-blur-sm animate-fade-in"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
@@ -113,7 +113,7 @@ export function ImdbRatingModal({
           <X className="h-4 w-4" />
         </button>
 
-        <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[var(--accent)]">
+        <p className="text-xs font-bold uppercase tracking-[0.18em] text-[var(--accent)]">
           {t.common.rateThis}
         </p>
 
@@ -155,7 +155,7 @@ export function ImdbRatingModal({
 
         {/* Decimal 0.1 Fine-tune control */}
         <div className="mt-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-3.5 py-2.5">
-          <div className="mb-1.5 flex items-center justify-between text-[11px]">
+          <div className="mb-1.5 flex items-center justify-between text-xs">
             <span className="font-medium text-[var(--text-secondary)]">{t.common.fineTuneDecimal}</span>
             <span className="font-mono-num font-bold text-[var(--accent)]">
               {draftRating !== null ? `${draftRating.toFixed(1)} / 10` : '— / 10'}

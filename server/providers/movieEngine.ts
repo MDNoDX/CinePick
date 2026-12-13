@@ -1604,6 +1604,39 @@ export async function getHomeRecommendations(params: {
     }
   }
 
+  // Grounded explanations: tie a candidate to the user's own highly rated titles.
+  const anchors = positiveStates
+    .map((st) => ({
+      title: st.movieSnapshot.title,
+      rating: typeof st.personalRating === 'number' ? st.personalRating : null,
+      genres: new Set((st.movieSnapshot.genres || []).map((g) => g.name.toLowerCase())),
+      director: st.movieSnapshot.directorName?.toLowerCase() || null,
+    }))
+    .sort((a, b) => (b.rating ?? 7) - (a.rating ?? 7))
+    .slice(0, 25);
+  for (const ev of duelTasteEvents.slice(0, 15)) {
+    anchors.push({
+      title: ev.winnerTitle,
+      rating: null,
+      genres: new Set((ev.winnerGenres || []).map((g) => g.toLowerCase())),
+      director: null,
+    });
+  }
+  const findAnchor = (m: MovieSummary) => {
+    const genres = (m.genres || []).map((g) => g.name.toLowerCase());
+    let best: { title: string; rating: number | null; overlap: number; director: boolean } | null = null;
+    for (const a of anchors) {
+      if (a.title === m.title) continue;
+      const overlap = genres.filter((g) => a.genres.has(g)).length;
+      const director = Boolean(a.director && m.directorName && a.director === m.directorName.toLowerCase());
+      const strength = overlap + (director ? 3 : 0);
+      if (strength >= 2 && (!best || strength > best.overlap + (best.director ? 3 : 0))) {
+        best = { title: a.title, rating: a.rating, overlap, director };
+      }
+    }
+    return best;
+  };
+
   const scoreCandidate = (m: MovieSummary, idx: number): HomeRecommendationItem => {
     const imdbOrTmdb = getPrimaryScoreValue(m) || 7.4;
 
@@ -1657,16 +1690,23 @@ export async function getHomeRecommendations(params: {
       score += 8;
       signals.push(lang === 'uz' ? 'Sevimli aktyor ishtirokida' : 'Features favorite cast');
     }
-    if (imdbOrTmdb >= 8.0) {
-      signals.push(`IMDb ${imdbOrTmdb.toFixed(1)}`);
+    const anchor = findAnchor(m);
+    if (anchor) {
+      score += Math.min(8, anchor.overlap * 2 + (anchor.director ? 4 : 0));
+      const rated = anchor.rating != null ? ` (${anchor.rating.toFixed(1)})` : '';
+      signals.unshift(
+        anchor.director
+          ? lang === 'uz'
+            ? `«${anchor.title}» rejissyoridan`
+            : `From the director of ${anchor.title}`
+          : lang === 'uz'
+          ? `«${anchor.title}»${rated} kabi`
+          : `Because you liked ${anchor.title}${rated}`
+      );
     }
 
-    const finalScore = Math.max(66, Math.min(98, Math.round(score)));
-    const reason =
-      signals[0] ||
-      (lang === 'uz'
-        ? 'Baholaringiz va didingizga yaqin profil'
-        : 'Aligned with your ratings and duel picks');
+    const finalScore = Math.max(50, Math.min(98, Math.round(score)));
+    const reason = signals[0] || '';
 
     return {
       movie: m,

@@ -191,11 +191,11 @@ export function MovieChartRow({
                   />
                 )}
                 {metascore?.breakdown?.sentiment && (
-                  <span className="text-[11px] font-medium text-emerald-400">
+                  <span className="text-xs font-medium text-emerald-400">
                     {metascore.breakdown.sentiment}
                   </span>
                 )}
-                {imdb?.value != null && <ImdbBadge score={imdb.value} voteCount={imdb.voteCount} lang={lang} />}
+                {imdb?.value != null && <ImdbBadge source={imdb.providerId} score={imdb.value} voteCount={imdb.voteCount} lang={lang} />}
                 {rtCritics?.value != null && (
                   <RottenTomatoesCriticsBadge score={rtCritics.value} isCertified={Boolean(rtCritics.breakdown?.certified)} />
                 )}
@@ -212,7 +212,7 @@ export function MovieChartRow({
                 {rtAudience?.value != null && (
                   <PopcornmeterBadge score={rtAudience.value} reviewCount={rtAudience.voteCount} />
                 )}
-                {imdb?.value != null && <ImdbBadge score={imdb.value} voteCount={imdb.voteCount} lang={lang} />}
+                {imdb?.value != null && <ImdbBadge source={imdb.providerId} score={imdb.value} voteCount={imdb.voteCount} lang={lang} />}
                 {metascore?.value != null && <MetascoreBadge score={metascore.value} userScore={metaUser?.value} />}
               </div>
             ) : chartCategory === 'box_office_top_100' ? (
@@ -227,7 +227,7 @@ export function MovieChartRow({
                     Byudjet: {budgetDisplay}
                   </span>
                 )}
-                {imdb?.value != null && <ImdbBadge score={imdb.value} voteCount={imdb.voteCount} lang={lang} />}
+                {imdb?.value != null && <ImdbBadge source={imdb.providerId} score={imdb.value} voteCount={imdb.voteCount} lang={lang} />}
                 {rtCritics?.value != null && (
                   <RottenTomatoesCriticsBadge score={rtCritics.value} isCertified={Boolean(rtCritics.breakdown?.certified)} />
                 )}
@@ -235,7 +235,7 @@ export function MovieChartRow({
             ) : (
               /* IMDb / Top Rated: Show all authentic badges */
               <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                {imdb?.value != null && <ImdbBadge score={imdb.value} voteCount={imdb.voteCount} lang={lang} />}
+                {imdb?.value != null && <ImdbBadge source={imdb.providerId} score={imdb.value} voteCount={imdb.voteCount} lang={lang} />}
                 {rtCritics?.value != null && (
                   <RottenTomatoesCriticsBadge
                     score={rtCritics.value}

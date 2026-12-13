@@ -570,7 +570,7 @@ export function SearchView({
                 {ck === 'top_rated' && <Star className="h-3.5 w-3.5 text-[#F5C518] fill-[#F5C518]" />}
                 {ck === 'imdb_top_100' && <ImdbLogoIcon className="h-3 w-6 inline-block" />}
                 {ck === 'metascore_top_100' && (
-                  <span className="flex h-3.5 w-3.5 items-center justify-center rounded-[2px] bg-[#00CE7A] text-[9px] font-black text-black">
+                  <span className="flex h-3.5 w-3.5 items-center justify-center rounded-[2px] bg-[#00CE7A] text-xs font-black text-black">
                     M
                   </span>
                 )}
@@ -850,7 +850,7 @@ export function SearchView({
             >
               <span>🎭 {lang === 'uz' ? 'Janrlar' : 'Genres'}</span>
               {selectedGenreIds.length > 0 && (
-                <span className="flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--accent)] px-1 text-[10px] font-bold text-[var(--accent-ink)]">
+                <span className="flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--accent)] px-1 text-xs font-bold text-[var(--accent-ink)]">
                   {selectedGenreIds.length}
                 </span>
               )}
@@ -866,7 +866,7 @@ export function SearchView({
                   <span className="text-xs font-semibold text-[var(--text-primary)]">
                     {lang === 'uz' ? "Janrlar bo'yicha saralash (maksimal 3 ta)" : 'Filter by genres (up to 3)'}
                   </span>
-                  <span className="font-mono text-[11px] text-[var(--text-muted)]">
+                  <span className="font-mono text-xs text-[var(--text-muted)]">
                     {selectedGenreIds.length}/3 {lang === 'uz' ? 'tanlandi' : 'selected'}
                   </span>
                 </div>
@@ -1079,7 +1079,7 @@ export function SearchView({
                     {t.discover.runtimeTarget}
                   </span>
                   {filters.runtimeTargetMinutes && (
-                    <span className="font-mono text-[11px] text-[var(--accent)] tabular-nums">
+                    <span className="font-mono text-xs text-[var(--accent)] tabular-nums">
                       {t.discover.runtimeWindow
                         .replace('{target}', String(filters.runtimeTargetMinutes))
                         .replace('{min}', String(Math.max(15, filters.runtimeTargetMinutes - 15)))

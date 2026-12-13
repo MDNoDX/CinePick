@@ -1,4 +1,4 @@
-import { Check, Compass, Loader2, Play, Plus, RefreshCw, Search, Sparkles, X } from 'lucide-react';
+import { Check, Compass, Loader2, Plus, RefreshCw, Search, Sparkles, Swords, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { AppView } from '../hooks/useCinePickStore';
 import { suggestMoviesApi } from '../lib/api/client';
@@ -173,49 +173,30 @@ export function HomeView({
   return (
     <div className="space-y-9 pb-20">
       {/* Focused Editorial Cinema Header + Live Instant Search */}
-      <section className="cp-surface cp-hero-glow rounded-2xl p-6 sm:p-8 space-y-5">
+      <section className="cp-surface cp-hero-glow relative rounded-3xl p-5 sm:p-8 space-y-5">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-          <div className="space-y-2 max-w-2xl">
-            <p className="text-xs font-semibold tracking-wide text-[var(--accent)]">{t.home.badge}</p>
-            <h1 className="font-display text-3xl font-bold tracking-tight text-[var(--text-primary)] sm:text-4xl lg:leading-[1.12]">
-              {t.home.headline}
-            </h1>
-          </div>
+          <h1 className="font-display max-w-2xl text-[1.9rem] font-bold leading-[1.1] tracking-tight sm:text-[2.6rem]">
+            <span className="cp-grad-text">{t.home.headline}</span>
+          </h1>
 
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            <button
-              type="button"
-              onClick={onStartSession}
-              disabled={selectionCount === 0}
-              className={`inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl px-5 py-2 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                selectionCount > 0
-                  ? 'cp-accent-btn'
-                  : 'cursor-not-allowed border border-[var(--border-subtle)] bg-[var(--bg-inset)] text-[var(--text-muted)]'
-              }`}
-            >
-              <Play className="h-4 w-4" />
-              <span>{t.home.startDuel}</span>
-              {selectionCount > 0 && (
-                <span className="font-mono-num text-xs opacity-90">({selectionCount})</span>
-              )}
-            </button>
-
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => onNavigate('assistant')}
-              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-4 py-2 text-sm font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] whitespace-nowrap"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl px-4 text-sm font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-inset)] hover:text-[var(--text-primary)] whitespace-nowrap"
             >
               <Sparkles className="h-4 w-4 text-[var(--accent)]" />
               <span>{t.home.askAi}</span>
             </button>
-
             <button
               type="button"
-              onClick={() => onOpenCustomAdd(heroQuery.trim())}
-              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-4 py-2 text-sm font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] whitespace-nowrap"
+              onClick={onStartSession}
+              disabled={selectionCount === 0}
+              className="cp-accent-btn inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-5 text-sm font-semibold whitespace-nowrap disabled:cursor-not-allowed"
             >
-              <Plus className="h-4 w-4 text-[var(--accent)]" />
-              <span>{t.search.addManualBtn}</span>
+              <Swords className="h-4 w-4" />
+              <span>{t.home.startDuel}</span>
+              {selectionCount > 0 && <span className="font-mono-num text-xs opacity-80">{selectionCount}</span>}
             </button>
           </div>
         </div>
@@ -277,6 +258,17 @@ export function HomeView({
               {suggestions.length === 0 && !suggestLoading ? (
                 <div className="flex items-center justify-between gap-3 px-4 py-3 text-xs text-[var(--text-secondary)]">
                   <span>{t.search.notFoundTitle}</span>
+                  <button
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      setShowDropdown(false);
+                      onOpenCustomAdd(heroQuery.trim());
+                    }}
+                    className="ml-auto text-[var(--text-secondary)] hover:text-[var(--text-primary)] whitespace-nowrap font-medium"
+                  >
+                    {t.search.addManualBtn}
+                  </button>
                   <button
                     type="button"
                     onMouseDown={(e) => {
@@ -368,25 +360,31 @@ export function HomeView({
             </div>
           )}
         </div>
+        <nav aria-label={t.home.browseSearch} className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-0.5 [scrollbar-width:none]">
+          {quickShortcuts.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => onQuickDiscover(item.id)}
+              className="min-h-[36px] shrink-0 rounded-full bg-[var(--bg-inset)] px-3.5 text-xs font-medium text-[var(--text-secondary)] ring-1 ring-inset ring-[var(--border-subtle)] transition-colors hover:text-[var(--text-primary)] hover:ring-[var(--border-strong)] whitespace-nowrap"
+            >
+              {item.label}
+            </button>
+          ))}
+        </nav>
       </section>
 
       {/* Personalized 6 Recommendations Tonight (3x2 desktop grid, strict real posters) */}
       <section className="space-y-4">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
           <div className="space-y-1">
-            <p className="text-xs font-semibold tracking-wide text-[var(--accent)]">{t.home.recsEyebrow}</p>
-            <div className="flex flex-wrap items-center gap-3">
-              <h2 className="font-display text-xl font-bold text-[var(--text-primary)] sm:text-2xl">
-                {t.home.recsTitle}
-              </h2>
-              {isColdStart && !homeRecsLoading && (
-                <span className="text-xs font-medium text-[var(--text-muted)]">
-                  {t.home.recsStarterBadge}
-                </span>
-              )}
-            </div>
+            <h2 className="font-display text-xl font-bold text-[var(--text-primary)] sm:text-2xl">
+              {isColdStart ? t.home.recsTitleStarter : t.home.recsTitle}
+            </h2>
+            {isColdStart && !homeRecsLoading && (
+              <p className="text-sm text-[var(--text-muted)]">{t.home.recsStarterBadge}</p>
+            )}
           </div>
-
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -441,33 +439,14 @@ export function HomeView({
                 onToggleSave={onToggleSave}
                 onSetWatchStatus={onSetWatchStatus}
                 onRateDecimal={onRateDecimal}
-                rankBadge={idx + 1}
-                matchScoreBadge={item.matchScore}
-                reasonLine={item.reason}
+                matchScoreBadge={item.isStarterFallback ? null : item.matchScore}
+                reasonLine={item.isStarterFallback ? undefined : item.reason}
               />
             ))}
           </div>
         )}
       </section>
 
-      {/* Curated Category Shortcuts */}
-      <section className="space-y-3">
-        <h2 className="font-display text-lg font-semibold text-[var(--text-primary)]">
-          {t.home.browseSearch}
-        </h2>
-        <div className="flex flex-wrap gap-2">
-          {quickShortcuts.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => onQuickDiscover(item.id)}
-              className="cp-surface min-h-[38px] rounded-lg px-4 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent)] transition-colors whitespace-nowrap"
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-      </section>
     </div>
   );
 }

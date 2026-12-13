@@ -87,7 +87,7 @@ export function TopNav({
 
   return (
     <>
-      <header className="cp-header-glass sticky top-0 z-40">
+      <header className="cp-header-glass sticky top-0 z-(--z-sticky)">
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
           <button
             type="button"
@@ -141,7 +141,7 @@ export function TopNav({
                 >
                   <span>{link.label}</span>
                   {link.id === 'duel' && selectionCount > 0 && (
-                    <span className="font-mono-num ml-1.5 text-[11px] font-semibold text-[var(--accent)]">
+                    <span className="font-mono-num ml-1.5 text-xs font-semibold text-[var(--accent)]">
                       ({selectionCount})
                     </span>
                   )}
@@ -251,7 +251,7 @@ export function TopNav({
                       backgroundImage: autoAvatar.backgroundImage,
                       color: autoAvatar.color,
                     }}
-                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-bold shadow-xs"
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold shadow-xs"
                   >
                     {autoAvatar.initial}
                   </span>
@@ -276,13 +276,13 @@ export function TopNav({
       {/* Mobile 5-Item Bottom Navigation */}
       <nav
         aria-label={lang === 'uz' ? 'Mobil navigatsiya' : 'Mobile navigation'}
-        className="cp-mobile-glass md:hidden fixed bottom-0 left-0 right-0 z-40 pb-safe"
+        className="cp-mobile-glass md:hidden fixed bottom-0 left-0 right-0 z-(--z-sticky) pb-safe"
       >
         <div className="grid grid-cols-5 h-14 items-center">
           <button
             type="button"
             onClick={() => onNavigate('home')}
-            className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 text-[10px] font-medium ${
+            className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 text-xs font-medium ${
               activeView === 'home' ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
             }`}
           >
@@ -293,7 +293,7 @@ export function TopNav({
           <button
             type="button"
             onClick={() => onNavigate('search')}
-            className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 text-[10px] font-medium ${
+            className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 text-xs font-medium ${
               activeView === 'search' ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
             }`}
           >
@@ -304,7 +304,7 @@ export function TopNav({
           <button
             type="button"
             onClick={() => onNavigate('duel')}
-            className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 text-[10px] font-medium ${
+            className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 text-xs font-medium ${
               activeView === 'duel' ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
             }`}
           >
@@ -318,7 +318,7 @@ export function TopNav({
           <button
             type="button"
             onClick={() => onNavigate('assistant')}
-            className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 text-[10px] font-medium ${
+            className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 text-xs font-medium ${
               activeView === 'assistant' ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
             }`}
           >
@@ -329,7 +329,7 @@ export function TopNav({
           <button
             type="button"
             onClick={() => onNavigate('profile')}
-            className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 text-[10px] font-medium ${
+            className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 text-xs font-medium ${
               activeView === 'profile' ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
             }`}
           >

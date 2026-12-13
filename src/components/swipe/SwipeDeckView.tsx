@@ -481,7 +481,7 @@ export function SwipeDeckView({
               priority={true}
               className="w-full"
             />
-            <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-between gap-2 bg-gradient-to-b from-black/75 via-black/30 to-transparent p-2.5 text-[11px] font-semibold text-white">
+            <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-between gap-2 bg-gradient-to-b from-black/75 via-black/30 to-transparent p-2.5 text-xs font-semibold text-white">
               <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-white/20 bg-black/55 backdrop-blur-xs">
                 {side === 'left' ? (
                   <ArrowLeft className="h-3.5 w-3.5 text-[var(--accent)]" />
@@ -491,13 +491,13 @@ export function SwipeDeckView({
               </span>
               <div className="flex items-center gap-1.5">
                 {isWinnerOnly && session.totalPicksDone > 0 && movie.id === session.championId && (
-                  <span className="inline-flex items-center gap-1 rounded-md bg-[var(--accent)]/90 px-2 py-0.5 text-[10px] font-bold text-[var(--accent-ink)] shadow">
+                  <span className="inline-flex items-center gap-1 rounded-md bg-[var(--accent)]/90 px-2 py-0.5 text-xs font-bold text-[var(--accent-ink)] shadow">
                     <Crown className="h-3 w-3" />
                     <span>{t.swipe.championBadge}</span>
                   </span>
                 )}
                 {wins > 0 && (
-                  <span className="font-mono-num rounded-md bg-black/65 px-2 py-0.5 text-[11px] text-emerald-300 backdrop-blur-xs">
+                  <span className="font-mono-num rounded-md bg-black/65 px-2 py-0.5 text-xs text-emerald-300 backdrop-blur-xs">
                     {wins} {lang === 'uz' ? "g'alaba" : wins === 1 ? 'win' : 'wins'}
                   </span>
                 )}
@@ -526,7 +526,7 @@ export function SwipeDeckView({
             {meta && <p className="text-xs leading-relaxed text-[var(--text-secondary)]">{meta}</p>}
 
             {awardsText && (
-              <p className="flex items-start gap-1.5 text-[11px] leading-snug text-[var(--accent)]">
+              <p className="flex items-start gap-1.5 text-xs leading-snug text-[var(--accent)]">
                 <Award className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                 <span className="line-clamp-2">{awardsText}</span>
               </p>
@@ -539,7 +539,7 @@ export function SwipeDeckView({
             )}
 
             {(movie.budgetAmount || movie.boxOfficeAmount || movie.budgetUndisclosed) && (
-              <div className="cp-inset flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg px-2.5 py-1.5 text-[11px]">
+              <div className="cp-inset flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg px-2.5 py-1.5 text-xs">
                 {(movie.budgetAmount || movie.budgetUndisclosed) && (
                   <span className="font-mono-num text-[var(--text-secondary)]">
                     {t.common.budgetLabel}:{' '}
@@ -569,7 +569,7 @@ export function SwipeDeckView({
 
         {/* Dedicated Bottom Info Action (No "Choose Left/Right" text button) */}
         <div className="mt-4 flex items-center justify-between border-t border-[var(--border-subtle)] pt-3">
-          <span className="font-mono-num text-[11px] text-[var(--text-muted)]">
+          <span className="font-mono-num text-xs text-[var(--text-muted)]">
             {side === 'left' ? '←' : '→'}
           </span>
           <button
@@ -598,7 +598,7 @@ export function SwipeDeckView({
           <ListOrdered className="h-4 w-4 text-[var(--accent)]" />
           <span>{t.swipe.queueTitle}</span>
         </div>
-        <span className="font-mono-num text-[11px] text-[var(--text-muted)]">
+        <span className="font-mono-num text-xs text-[var(--text-muted)]">
           {session.pendingInsertIds.length + (currentCandidateMovie ? 1 : 0)}
         </span>
       </div>
@@ -616,7 +616,7 @@ export function SwipeDeckView({
               />
             </div>
             <div className="min-w-0 flex-1">
-              <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--accent)]">
+              <p className="text-xs font-bold uppercase tracking-wider text-[var(--accent)]">
                 {isWinnerOnly
                   ? t.swipe.challengerBadge
                   : lang === 'uz'
@@ -626,7 +626,7 @@ export function SwipeDeckView({
               <p className="truncate text-xs font-semibold text-[var(--text-primary)]">
                 {currentCandidateMovie.title}
               </p>
-              <p className="font-mono-num text-[11px] text-[var(--text-muted)]">
+              <p className="font-mono-num text-xs text-[var(--text-muted)]">
                 {currentCandidateMovie.releaseYear || ''}
               </p>
             </div>
@@ -652,7 +652,7 @@ export function SwipeDeckView({
                 key={`queue-${id}`}
                 className="cp-inset flex items-center gap-2.5 rounded-xl p-2"
               >
-                <span className="font-mono-num w-4 shrink-0 text-[11px] text-[var(--text-muted)]">
+                <span className="font-mono-num w-4 shrink-0 text-xs text-[var(--text-muted)]">
                   {idx + 1}
                 </span>
                 <div className="w-9 shrink-0 overflow-hidden rounded border border-[var(--border-subtle)]">
@@ -660,7 +660,7 @@ export function SwipeDeckView({
                 </div>
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-xs font-medium text-[var(--text-primary)]">{m.title}</p>
-                  <p className="font-mono-num text-[10px] text-[var(--text-muted)]">{m.releaseYear || ''}</p>
+                  <p className="font-mono-num text-xs text-[var(--text-muted)]">{m.releaseYear || ''}</p>
                 </div>
               </div>
             );
@@ -677,7 +677,7 @@ export function SwipeDeckView({
           <Trophy className="h-4 w-4 text-[var(--accent)]" />
           <span>{isWinnerOnly ? t.swipe.eliminatedTitle : t.swipe.liveLeaderboard}</span>
         </div>
-        <span className="font-mono-num text-[11px] text-[var(--accent)]">
+        <span className="font-mono-num text-xs text-[var(--accent)]">
           {session.sortedIds.length}/{selection.length}
         </span>
       </div>
@@ -710,7 +710,7 @@ export function SwipeDeckView({
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-semibold text-[var(--text-primary)]">{m.title}</p>
                   {isTop && (
-                    <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[var(--accent)]">
+                    <span className="inline-flex items-center gap-1 text-xs font-bold text-[var(--accent)]">
                       <Crown className="h-3 w-3" />
                       {isWinnerOnly ? t.swipe.championBadge : t.final.currentWinner}
                     </span>
@@ -794,7 +794,7 @@ export function SwipeDeckView({
               <button
                 type="button"
                 onClick={() => handleSwitchMode('full_ranking')}
-                className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
                   activeMode === 'full_ranking'
                     ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -805,7 +805,7 @@ export function SwipeDeckView({
               <button
                 type="button"
                 onClick={() => handleSwitchMode('winner_only')}
-                className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
                   activeMode === 'winner_only'
                     ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'

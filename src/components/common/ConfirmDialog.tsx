@@ -55,7 +55,7 @@ export function ConfirmDialog({
       aria-modal="true"
       aria-labelledby="confirm-dialog-title"
       aria-describedby="confirm-dialog-desc"
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-(--z-modal-top) flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onCancel();
       }}

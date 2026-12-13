@@ -189,7 +189,12 @@ app.get('/api/health', (_req, res) => {
   res.json(payload);
 });
 
-app.post('/api/cache/clear', (_req, res) => {
+app.post('/api/cache/clear', (req, res) => {
+  // Admin-only: anonymous callers must not be able to flush shared caches.
+  const adminToken = process.env.ADMIN_TOKEN;
+  if (!adminToken || req.headers['x-admin-token'] !== adminToken) {
+    return res.status(403).json({ error: 'Forbidden' });
+  }
   movieCache.clear();
   aiCache.clear();
   res.json({ ok: true, message: 'Server cache cleared.' });

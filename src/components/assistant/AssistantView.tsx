@@ -352,7 +352,7 @@ export function AssistantView({
 
       {/* Mobile Sidebar Drawer */}
       {sidebarOpen && (
-        <div className="fixed inset-0 z-50 flex md:hidden">
+        <div className="fixed inset-0 z-(--z-modal) flex md:hidden">
           <div
             className="fixed inset-0 bg-black/60 backdrop-blur-xs"
             onClick={() => setSidebarOpen(false)}
@@ -517,7 +517,7 @@ export function AssistantView({
 
                     {/* Message Action Row (Copy / Regenerate / Retry) */}
                     {!isUser && !msg.streaming && msg.content && (
-                      <div className="flex items-center gap-3 text-[11px] text-[var(--text-muted)]">
+                      <div className="flex items-center gap-3 text-xs text-[var(--text-muted)]">
                         <button
                           type="button"
                           onClick={() => handleCopy(msg.id, msg.content)}

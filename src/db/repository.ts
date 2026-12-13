@@ -632,6 +632,8 @@ export async function saveDuelSessionRecord(
           completedAt: duel.completedAt ? new Date(duel.completedAt) : duel.status === 'completed' ? new Date() : null,
           updatedAt: new Date(),
         },
+        // Never let one user overwrite another user's duel row with a colliding id.
+        setWhere: eq(duelSessions.userId, userId),
       });
   } catch (error) {
     throw new Error('Failed to save duel session.', { cause: error });
@@ -711,6 +713,14 @@ export async function deleteAssistantConversation(userId: number, convId: string
 
 export async function saveAssistantMessage(userId: number, msg: AssistantMessage): Promise<void> {
   try {
+    const [ownedConversation] = await db
+      .select({ id: assistantConversations.id })
+      .from(assistantConversations)
+      .where(and(eq(assistantConversations.id, msg.conversationId), eq(assistantConversations.userId, userId)))
+      .limit(1);
+    if (!ownedConversation) {
+      throw new Error('Conversation not found for this user.');
+    }
     await db
       .insert(assistantMessages)
       .values({
@@ -730,6 +740,7 @@ export async function saveAssistantMessage(userId: number, msg: AssistantMessage
           recommendedMovieIdsJson: msg.recommendedMovieIds || [],
           modelUsed: msg.modelUsed || null,
         },
+        setWhere: eq(assistantMessages.userId, userId),
       });
 
     await db
@@ -855,6 +866,12 @@ export async function importUserSnapshot(
           const list = snapshot.lists[idx];
           if (!list?.id) continue;
           const dbListId = list.id === 'default-list' ? `default-${userId}` : list.id;
+          const [existingList] = await tx
+            .select({ userId: customLists.userId })
+            .from(customLists)
+            .where(eq(customLists.id, dbListId))
+            .limit(1);
+          if (existingList && existingList.userId !== userId) continue;
           await tx
             .insert(customLists)
             .values({
@@ -876,6 +893,7 @@ export async function importUserSnapshot(
                 finalWinnerId: list.finalWinnerId || null,
                 updatedAt: new Date(),
               },
+              setWhere: eq(customLists.userId, userId),
             });
 
           for (let i = 0; i < (list.items || []).length; i++) {

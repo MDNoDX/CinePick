@@ -437,7 +437,7 @@ export function ProfileView({
               {userProfile.bio && (
                 <p className="text-xs text-[var(--text-secondary)] line-clamp-2">{userProfile.bio}</p>
               )}
-              <p className="text-[11px] text-[var(--text-muted)]">
+              <p className="text-xs text-[var(--text-muted)]">
                 {authUser
                   ? cloudSyncing
                     ? t.common.loading
@@ -495,7 +495,7 @@ export function ProfileView({
           ].map((stat) => (
             <div key={stat.label} className="cp-inset rounded-xl px-3.5 py-2.5">
               <p className="font-mono-num text-lg font-bold text-[var(--accent)]">{stat.value}</p>
-              <p className="text-[11px] text-[var(--text-muted)]">{stat.label}</p>
+              <p className="text-xs text-[var(--text-muted)]">{stat.label}</p>
             </div>
           ))}
         </div>
@@ -564,7 +564,7 @@ export function ProfileView({
                     </button>
                   )}
                 </div>
-                <p className="text-[11px] text-[var(--text-muted)]">{t.profile.autoAvatarHint}</p>
+                <p className="text-xs text-[var(--text-muted)]">{t.profile.autoAvatarHint}</p>
               </div>
             </div>
 
@@ -852,7 +852,7 @@ export function ProfileView({
                             <p className="truncate text-sm font-semibold text-[var(--text-primary)] hover:text-[var(--accent)]">
                               {st.movieSnapshot.title}
                             </p>
-                            <p className="text-[11px] text-[var(--text-muted)]">
+                            <p className="text-xs text-[var(--text-muted)]">
                               {st.movieSnapshot.releaseYear || ''} ·{' '}
                               {new Date(st.updatedAt).toLocaleDateString()}
                             </p>
@@ -867,7 +867,7 @@ export function ProfileView({
                             return (
                               <div className="hidden sm:flex items-center gap-1.5">
                                 {imdbR?.value != null && (
-                                  <ImdbBadge score={imdbR.value} lang={lang} />
+                                  <ImdbBadge source={imdbR.providerId} score={imdbR.value} lang={lang} />
                                 )}
                                 {rtR?.value != null && (
                                   <RottenTomatoesCriticsBadge
@@ -958,7 +958,7 @@ export function ProfileView({
                           })
                         }
                         aria-label={t.common.rateOutOf10}
-                        className="font-mono-num inline-flex shrink-0 items-center gap-1 rounded-lg border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-2 py-1 text-[11px] font-semibold text-[var(--accent)]"
+                        className="font-mono-num inline-flex shrink-0 items-center gap-1 rounded-lg border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-2 py-1 text-xs font-semibold text-[var(--accent)]"
                       >
                         <Star className="h-3 w-3 fill-[var(--accent)] text-[var(--accent)]" />
                         <span>{st.personalRating?.toFixed(1)}</span>
@@ -995,7 +995,7 @@ export function ProfileView({
                             {entry.movie.title}
                             {entry.movie.releaseYear ? ` (${entry.movie.releaseYear})` : ''}
                           </p>
-                          <p className="truncate text-[10px] text-[var(--text-muted)]">
+                          <p className="truncate text-xs text-[var(--text-muted)]">
                             {entry.listNames.join(', ')}
                           </p>
                         </button>
@@ -1008,7 +1008,7 @@ export function ProfileView({
                             })
                           }
                           aria-label={t.common.rateOutOf10}
-                          className={`font-mono-num inline-flex shrink-0 items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition-colors ${
+                          className={`font-mono-num inline-flex shrink-0 items-center gap-1 rounded-lg border px-2 py-1 text-xs font-semibold transition-colors ${
                             typeof score === 'number'
                               ? 'border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)]'
                               : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent)]'

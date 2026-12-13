@@ -37,6 +37,7 @@ import {
   ImdbBadge,
   MetascoreBadge,
   PopcornmeterBadge,
+  PersonalRatingBadge,
   RottenTomatoesCriticsBadge,
 } from '../common/StudioRatingBadges';
 import { MovieArtwork } from './MovieArtwork';
@@ -252,7 +253,7 @@ export function MovieCard({
             </button>
 
             {rankBadge !== null && (
-              <span className="font-mono-num pointer-events-none absolute bottom-1 left-1 z-10 rounded bg-black/80 px-1.5 py-0.5 text-[10px] font-bold text-[var(--accent)] border border-[var(--accent)]/40 backdrop-blur-xs shadow">
+              <span className="font-mono-num pointer-events-none absolute bottom-1 left-1 z-10 rounded bg-black/80 px-1.5 py-0.5 text-xs font-bold text-[var(--accent)] border border-[var(--accent)]/40 backdrop-blur-xs shadow">
                 #{rankBadge}
               </span>
             )}
@@ -275,7 +276,7 @@ export function MovieCard({
                   onClick={() => setMenuOpen((v) => !v)}
                   aria-label={t.common.moreInfo}
                   aria-expanded={menuOpen}
-                  className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-inset)] hover:text-[var(--text-primary)]"
+                  className="-mr-1 -mt-1 flex h-9 w-9 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-inset)] hover:text-[var(--text-primary)]"
                 >
                   <MoreVertical className="h-4 w-4" />
                 </button>
@@ -291,7 +292,7 @@ export function MovieCard({
                         top: menuPos.top,
                         left: menuPos.left,
                       }}
-                      className="cp-surface-solid cp-popover-in z-[120] w-56 rounded-xl p-1.5 shadow-2xl space-y-1"
+                      className="cp-surface-solid cp-popover-in z-(--z-popover) w-56 rounded-xl p-1.5 shadow-2xl space-y-1"
                     >
                       {onRateDecimal && (
                         <button
@@ -309,7 +310,7 @@ export function MovieCard({
 
                       {lists.length > 0 && (
                         <div className="border-t border-[var(--border-subtle)] pt-1 mt-1">
-                          <p className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                          <p className="px-2.5 py-1 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                             {t.common.addToList}
                           </p>
                           <div className="max-h-36 overflow-y-auto space-y-0.5">
@@ -358,24 +359,10 @@ export function MovieCard({
             </div>
 
             {movie.originalTitle && movie.originalTitle !== movie.title && (
-              <p className="truncate text-[11px] text-[var(--text-muted)]">{movie.originalTitle}</p>
+              <p className="truncate text-xs text-[var(--text-muted)]">{movie.originalTitle}</p>
             )}
 
-            {/* Ordered Score Line: IMDb: X.X • RT: Y% • M: Z • ★ / ☆ */}
-            {/* Ordered Score Line: IMDb Logo + RT Icon + M Badge + Personal Rating */}
-            <div className="font-mono-num flex flex-wrap items-center gap-1.5 text-xs font-semibold">
-              {primaryRating?.value != null && (
-                <ImdbBadge score={primaryRating.value} voteCount={voteCompact ? primaryRating.voteCount : null} lang={lang} />
-              )}
-              {rtRating?.value != null && (
-                <RottenTomatoesCriticsBadge
-                  score={rtRating.value}
-                  isCertified={Boolean(rtRating.breakdown?.certified)}
-                />
-              )}
-              {metascoreRating?.value != null && (
-                <MetascoreBadge score={metascoreRating.value} />
-              )}
+            <div className="flex flex-wrap items-center gap-1.5">
               {onRateDecimal ? (
                 <button
                   type="button"
@@ -385,29 +372,38 @@ export function MovieCard({
                       ? `${movie.title} — ${effectiveRating.toFixed(1)} / 10`
                       : `${movie.title} — ${t.common.rateCta}`
                   }
-                  className="inline-flex items-center gap-1 rounded-md px-1 py-0.5 transition-colors hover:bg-[var(--accent-soft)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+                  className="rounded-md transition-opacity hover:opacity-85"
                 >
-                  <Star
-                    className={`h-3.5 w-3.5 transition-transform hover:scale-110 ${
-                      hasPersonalScore
-                        ? 'fill-[var(--accent)] text-[var(--accent)]'
-                        : 'text-[var(--accent)]/85 hover:text-[var(--accent)]'
-                    }`}
-                  />
-                  {hasPersonalScore && (
-                    <span className="text-[var(--accent)]">{effectiveRating.toFixed(1)}</span>
+                  {hasPersonalScore ? (
+                    <PersonalRatingBadge value={effectiveRating} lang={lang} />
+                  ) : (
+                    <span className="inline-flex h-[25px] items-center gap-1 rounded-md px-1.5 text-xs font-medium text-[var(--text-muted)] ring-1 ring-inset ring-[var(--border-subtle)] hover:text-[var(--accent)]">
+                      <Star className="h-3.5 w-3.5" />
+                      {t.common.rateCta}
+                    </span>
                   )}
                 </button>
-              ) : hasPersonalScore ? (
-                <span className="inline-flex items-center gap-1 text-[var(--accent)]">
-                  <Star className="h-3.5 w-3.5 fill-[var(--accent)] text-[var(--accent)]" />
-                  <span>{effectiveRating.toFixed(1)}</span>
-                </span>
-              ) : null}
+              ) : (
+                <PersonalRatingBadge value={hasPersonalScore ? effectiveRating : null} lang={lang} />
+              )}
+              {primaryRating?.value != null && (
+                <ImdbBadge source={primaryRating.providerId} score={primaryRating.value} voteCount={voteCompact ? primaryRating.voteCount : null} lang={lang} />
+              )}
+              {rtRating?.value != null && (
+                <RottenTomatoesCriticsBadge
+                  score={rtRating.value}
+                  isCertified={Boolean(rtRating.breakdown?.certified)}
+                  lang={lang}
+                />
+              )}
+              {metascoreRating?.value != null && <MetascoreBadge score={metascoreRating.value} lang={lang} />}
 
               {matchScoreBadge !== null && (
-                <span className="ml-auto text-[11px] font-medium text-[var(--text-muted)]">
-                  {matchScoreBadge}%
+                <span
+                  className="ml-auto text-xs font-medium text-[var(--text-muted)]"
+                  title={lang === 'uz' ? 'Didingizga mosligi' : 'Match with your taste'}
+                >
+                  {lang === 'uz' ? 'Mos' : 'Match'} <span className="font-mono-num text-[var(--text-secondary)]">{matchScoreBadge}%</span>
                 </span>
               )}
             </div>
@@ -419,15 +415,15 @@ export function MovieCard({
 
             {/* Chart-Native Card Body */}
             {chartMode === 'box_office_top_100' ? (
-              <div className="cp-inset grid grid-cols-2 gap-2 rounded-lg px-2.5 py-2 text-[11px]">
+              <div className="cp-inset grid grid-cols-2 gap-2 rounded-lg px-2.5 py-2 text-xs">
                 <div className="min-w-0">
-                  <p className="text-[10px] text-[var(--text-muted)]">{t.common.budgetLabel}</p>
+                  <p className="text-xs text-[var(--text-muted)]">{t.common.budgetLabel}</p>
                   <p className="font-mono-num truncate font-semibold text-[var(--text-primary)]">
                     {budgetDisplay}
                   </p>
                 </div>
                 <div className="min-w-0">
-                  <p className="text-[10px] text-[var(--text-muted)]">{t.common.boxOfficeLabel}</p>
+                  <p className="text-xs text-[var(--text-muted)]">{t.common.boxOfficeLabel}</p>
                   <p className="font-mono-num truncate font-semibold text-[var(--accent)]">
                     {boxOfficeDisplay}
                   </p>
@@ -435,7 +431,7 @@ export function MovieCard({
               </div>
             ) : chartMode === 'rotten_tomatoes' ? (
               <div className="space-y-1.5">
-                <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
                   <span className="font-mono-num rounded-md border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-2 py-0.5 font-semibold text-[var(--success)]">
                     {t.common.criticsLabel}: {rtRating?.value != null ? `${Math.round(rtRating.value)}%` : '—'}
                   </span>
@@ -451,7 +447,7 @@ export function MovieCard({
               </div>
             ) : chartMode === 'metascore_top_100' ? (
               <div className="space-y-1.5">
-                <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
                   <span className="font-mono-num rounded-md border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-2 py-0.5 font-semibold text-sky-400">
                     {t.common.criticsLabel}:{' '}
                     {metascoreRating?.value != null ? `${Math.round(metascoreRating.value)}/100` : '—'}
@@ -461,7 +457,7 @@ export function MovieCard({
                     {metascoreUser?.value != null ? `${metascoreUser.value.toFixed(1)}/10` : '—'}
                   </span>
                   {movie.reviewSentiment && (
-                    <span className="truncate text-[10px] text-[var(--text-muted)]">
+                    <span className="truncate text-xs text-[var(--text-muted)]">
                       {movie.reviewSentiment}
                     </span>
                   )}
@@ -481,7 +477,7 @@ export function MovieCard({
                 )}
 
                 {!reasonLine && movie.awards && (
-                  <p className="flex items-center gap-1 truncate text-[11px] text-[var(--accent)]">
+                  <p className="flex items-center gap-1 truncate text-xs text-[var(--accent)]">
                     <Award className="h-3 w-3 shrink-0" />
                     <span className="truncate">{translateAwardSummary(movie.awards, lang)}</span>
                   </p>

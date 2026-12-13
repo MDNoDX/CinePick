@@ -47,13 +47,7 @@ import type {
 import { ImdbRatingModal } from '../common/ImdbRatingModal';
 import {
   ImdbBadge,
-  ImdbLogoIcon,
-  PopcornmeterFreshIcon,
-  PopcornmeterSpilledIcon,
   RottenTomatoesCriticsBadge,
-  RtCertifiedFreshIcon,
-  RtFreshTomatoIcon,
-  RtRottenSplatIcon,
 } from '../common/StudioRatingBadges';
 import { ImageLightboxModal, type LightboxImageItem } from './ImageLightboxModal';
 import { MovieArtwork } from './MovieArtwork';
@@ -298,7 +292,7 @@ export function MovieDetailModal({
       role="dialog"
       aria-modal="true"
       aria-label={t.detail.closeAria}
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/80 backdrop-blur-sm p-2 sm:p-6"
+      className="fixed inset-0 z-(--z-modal) flex items-start justify-center overflow-y-auto bg-black/80 backdrop-blur-sm p-2 sm:p-6"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -615,37 +609,12 @@ export function MovieDetailModal({
                           <div className="space-y-1">
                             <div className="flex items-start justify-between gap-2">
                               <div className="min-w-0 flex items-center gap-2">
-                                {r.providerId === 'imdb_omdb' ? (
-                                  <ImdbLogoIcon className="h-3.5 w-7 text-[10px]" />
-                                ) : isRtCritic ? (
-                                  b?.certified ? (
-                                    <RtCertifiedFreshIcon className="h-4 w-4" />
-                                  ) : (r.value ?? 0) >= 60 ? (
-                                    <RtFreshTomatoIcon className="h-4 w-4" />
-                                  ) : (
-                                    <RtRottenSplatIcon className="h-4 w-4" />
-                                  )
-                                ) : isRtAudience ? (
-                                  (r.value ?? 0) >= 60 ? (
-                                    <PopcornmeterFreshIcon className="h-4 w-4" />
-                                  ) : (
-                                    <PopcornmeterSpilledIcon className="h-4 w-4" />
-                                  )
-                                ) : isMcCritic ? (
-                                  <span className="flex h-4 w-4 items-center justify-center rounded-[3px] bg-[#00CE7A] text-[10px] font-extrabold text-black shrink-0">
-                                    M
-                                  </span>
-                                ) : isMcUser ? (
-                                  <span className="flex h-4 w-4 items-center justify-center rounded-[3px] bg-sky-500 text-[10px] font-bold text-white shrink-0">
-                                    U
-                                  </span>
-                                ) : null}
                                 <div>
                                   <span className="block text-xs font-semibold text-[var(--text-primary)]">
                                     {titleText}
                                   </span>
                                   {subtitleText && (
-                                    <span className="block text-[11px] text-[var(--text-muted)]">
+                                    <span className="block text-xs text-[var(--text-muted)]">
                                       {subtitleText}
                                     </span>
                                   )}
@@ -673,19 +642,19 @@ export function MovieDetailModal({
                                 {r.isAvailable ? r.displayValue : t.common.unavailable}
                               </p>
                               {b?.certified && (
-                                <span className="text-[10px] font-semibold uppercase tracking-wide text-[var(--success)]">
+                                <span className="text-xs font-semibold uppercase tracking-wide text-[var(--success)]">
                                   {t.detail.certifiedFresh}
                                 </span>
                               )}
                               {b?.averageScore && (
-                                <span className="font-mono-num text-[11px] text-[var(--text-secondary)]">
+                                <span className="font-mono-num text-xs text-[var(--text-secondary)]">
                                   {t.detail.avgScoreLabel}: {b.averageScore}
                                 </span>
                               )}
                             </div>
                           </div>
 
-                          <div className="space-y-1.5 border-t border-[var(--border-subtle)] pt-2 text-[11px]">
+                          <div className="space-y-1.5 border-t border-[var(--border-subtle)] pt-2 text-xs">
                             <div className="flex flex-wrap items-center justify-between gap-2 text-[var(--text-secondary)]">
                               <span className="font-mono-num">{countText}</span>
                               {b?.sentiment && (
@@ -717,7 +686,7 @@ export function MovieDetailModal({
                                     />
                                   )}
                                 </div>
-                                <div className="font-mono-num flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10px] text-[var(--text-muted)]">
+                                <div className="font-mono-num flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-[var(--text-muted)]">
                                   {typeof b?.positiveCount === 'number' && (
                                     <span className="text-[var(--success)]">
                                       {b.positiveCount.toLocaleString('en-US')}{' '}
@@ -740,7 +709,7 @@ export function MovieDetailModal({
                             )}
 
                             {isRtCritic && b?.topCriticsScore != null && (
-                              <p className="font-mono-num text-[10px] text-[var(--text-muted)]">
+                              <p className="font-mono-num text-xs text-[var(--text-muted)]">
                                 {t.detail.topCriticsLabel}: {b.topCriticsScore}%
                                 {b.topCriticsCount ? ` (${b.topCriticsCount} ${t.detail.reviewsUnit})` : ''}
                               </p>
@@ -830,7 +799,7 @@ export function MovieDetailModal({
                         {budgetDisplay}
                       </span>
                       {movie.budgetInfo?.source && (
-                        <p className="text-[10px] text-[var(--text-muted)]">{movie.budgetInfo.source}</p>
+                        <p className="text-xs text-[var(--text-muted)]">{movie.budgetInfo.source}</p>
                       )}
                     </div>
                   </div>
@@ -844,7 +813,7 @@ export function MovieDetailModal({
                         {revenueDisplay}
                       </span>
                       {movie.revenueInfo?.source && (
-                        <p className="text-[10px] text-[var(--text-muted)]">{movie.revenueInfo.source}</p>
+                        <p className="text-xs text-[var(--text-muted)]">{movie.revenueInfo.source}</p>
                       )}
                     </div>
                   </div>
@@ -908,7 +877,7 @@ export function MovieDetailModal({
                               {actor.name}
                             </p>
                             {actor.character && (
-                              <p className="truncate text-[11px] text-[var(--text-muted)]">
+                              <p className="truncate text-xs text-[var(--text-muted)]">
                                 {actor.character}
                               </p>
                             )}
@@ -992,14 +961,14 @@ export function MovieDetailModal({
                                     {pm.title}
                                   </p>
                                   {pm.releaseYear && (
-                                    <p className="font-mono-num text-[11px] text-[var(--text-muted)]">
+                                    <p className="font-mono-num text-xs text-[var(--text-muted)]">
                                       {pm.releaseYear}
                                     </p>
                                   )}
                                 </div>
                                 <div className="flex flex-wrap items-center gap-1.5">
                                   {pmImdb?.value != null && (
-                                    <ImdbBadge score={pmImdb.value} lang={lang} />
+                                    <ImdbBadge source={pmImdb.providerId} score={pmImdb.value} lang={lang} />
                                   )}
                                   {pmRt?.value != null && (
                                     <RottenTomatoesCriticsBadge
@@ -1117,13 +1086,13 @@ export function MovieDetailModal({
                                 <p className="truncate text-xs font-semibold text-[var(--text-primary)] hover:text-[var(--accent)]">
                                   {rel.title}
                                 </p>
-                                <p className="text-[11px] text-[var(--text-muted)]">{rel.releaseYear || ''}</p>
+                                <p className="text-xs text-[var(--text-muted)]">{rel.releaseYear || ''}</p>
                               </div>
                             </button>
                             <button
                               type="button"
                               onClick={() => (relSelected ? onRemove(rel.id) : onAdd(rel))}
-                              className={`shrink-0 rounded-lg px-2.5 py-1.5 text-[11px] font-medium whitespace-nowrap ${
+                              className={`shrink-0 rounded-lg px-2.5 py-1.5 text-xs font-medium whitespace-nowrap ${
                                 relSelected
                                   ? 'border border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
                                   : 'cp-surface text-[var(--text-primary)]'

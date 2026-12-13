@@ -132,7 +132,7 @@ export function MovieArtwork({
       />
       {isFallback && title && !compact && (
         <div className="absolute inset-0 flex flex-col justify-between bg-gradient-to-t from-black/90 via-black/45 to-black/25 p-2.5">
-          <div className="flex items-center gap-1 text-[10px] font-medium text-zinc-300/90">
+          <div className="flex items-center gap-1 text-xs font-medium text-zinc-300/90">
             <Film className="h-3 w-3 text-[var(--accent)] shrink-0" />
             <span className="truncate">CinePick</span>
           </div>

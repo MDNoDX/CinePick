@@ -2,6 +2,27 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* Type scale: nothing in the core UI reads below 12px. */
+@theme {
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: 1.15rem;
+  --text-sm: 0.90625rem;
+  --text-sm--line-height: 1.35rem;
+  --text-base: 1rem;
+  --text-base--line-height: 1.6rem;
+}
+
+/* Stacking layers: use z-(--z-*) instead of ad-hoc numbers. */
+:root {
+  --z-raised: 10;
+  --z-sticky: 40;
+  --z-popover: 80;
+  --z-modal: 100;
+  --z-modal-top: 110;
+  --z-lightbox: 120;
+  --z-toast: 140;
+}
+
 @layer base {
   :root {
     --font-display: 'Outfit', system-ui, -apple-system, sans-serif;
@@ -28,10 +49,20 @@
     --success: #15803d;
     --danger: #dc2626;
 
+    --rating-good: #15803d;
+    --rating-mid: #a16207;
+    --rating-low: #c2410c;
+
+    /* Brand gradient: amber -> coral -> rose */
+    --grad-brand: linear-gradient(120deg, #d98a1c 0%, #e0683f 55%, #c94f6d 100%);
+    --grad-brand-soft: linear-gradient(120deg, rgba(217, 138, 28, 0.16), rgba(224, 104, 63, 0.12) 55%, rgba(201, 79, 109, 0.12));
+    --grad-text: linear-gradient(100deg, #b4640e 0%, #d0532f 60%, #b43d61 100%);
+    --glow-accent: 0 10px 30px -12px rgba(217, 120, 30, 0.55);
+
     --ambient-glow:
-      radial-gradient(ellipse 84% 58% at 10% 0%, rgba(228, 148, 40, 0.28) 0%, rgba(228, 148, 40, 0.10) 44%, transparent 76%),
-      radial-gradient(ellipse 74% 52% at 90% 8%, rgba(214, 112, 72, 0.20) 0%, rgba(214, 112, 72, 0.06) 44%, transparent 74%),
-      radial-gradient(ellipse 86% 62% at 50% 96%, rgba(194, 138, 62, 0.18) 0%, rgba(194, 138, 62, 0.05) 45%, transparent 74%),
+      radial-gradient(ellipse 70% 52% at 8% -4%, rgba(232, 150, 44, 0.26) 0%, rgba(232, 150, 44, 0.08) 44%, transparent 76%),
+      radial-gradient(ellipse 60% 48% at 92% 6%, rgba(214, 96, 120, 0.16) 0%, rgba(214, 96, 120, 0.05) 44%, transparent 74%),
+      radial-gradient(ellipse 80% 60% at 60% 104%, rgba(140, 110, 210, 0.14) 0%, rgba(140, 110, 210, 0.04) 45%, transparent 74%),
       #faf7f1;
 
     --header-glass-bg:
@@ -65,11 +96,20 @@
     --success: #4ade80;
     --danger: #f87171;
 
+    --rating-good: #4ade80;
+    --rating-mid: #facc15;
+    --rating-low: #fb7c4a;
+
+    --grad-brand: linear-gradient(120deg, #f0a443 0%, #ec7a4c 52%, #d8607e 100%);
+    --grad-brand-soft: linear-gradient(120deg, rgba(240, 164, 67, 0.20), rgba(236, 122, 76, 0.14) 52%, rgba(216, 96, 126, 0.14));
+    --grad-text: linear-gradient(100deg, #f6b960 0%, #f0875a 55%, #e2708f 100%);
+    --glow-accent: 0 12px 34px -12px rgba(236, 140, 60, 0.6);
+
     --ambient-glow:
-      radial-gradient(ellipse 86% 62% at 10% 0%, rgba(232, 155, 60, 0.30) 0%, rgba(232, 155, 60, 0.11) 42%, transparent 74%),
-      radial-gradient(ellipse 76% 56% at 88% 12%, rgba(192, 94, 54, 0.24) 0%, rgba(192, 94, 54, 0.08) 40%, transparent 70%),
-      radial-gradient(ellipse 84% 62% at 52% 94%, rgba(114, 78, 158, 0.22) 0%, rgba(114, 78, 158, 0.07) 44%, transparent 74%),
-      #09090d;
+      radial-gradient(ellipse 70% 52% at 8% -4%, rgba(240, 160, 64, 0.30) 0%, rgba(240, 160, 64, 0.10) 40%, transparent 72%),
+      radial-gradient(ellipse 60% 48% at 92% 6%, rgba(216, 96, 126, 0.24) 0%, rgba(216, 96, 126, 0.07) 42%, transparent 72%),
+      radial-gradient(ellipse 80% 60% at 60% 104%, rgba(118, 84, 196, 0.24) 0%, rgba(118, 84, 196, 0.07) 44%, transparent 74%),
+      linear-gradient(180deg, #0b0a10 0%, #08080c 100%);
 
     --header-glass-bg:
       linear-gradient(90deg, rgba(232, 155, 60, 0.16) 0%, rgba(15, 14, 21, 0.72) 44%, rgba(192, 94, 54, 0.13) 100%);
@@ -221,12 +261,42 @@ html.light .cp-mobile-glass {
 
 .cp-accent-btn {
   background-color: var(--accent);
+  background-image: var(--grad-brand);
   color: var(--accent-ink);
-  transition: background-color 160ms ease, transform 140ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 160ms ease;
+  box-shadow: var(--glow-accent);
+  transition: filter 160ms ease, transform 140ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 160ms ease;
 }
 
 .cp-accent-btn:hover {
-  background-color: var(--accent-hover);
+  filter: brightness(1.06) saturate(1.05);
+}
+
+.cp-accent-btn:disabled {
+  filter: grayscale(0.4);
+  opacity: 0.6;
+  box-shadow: none;
+}
+
+/* Gradient text for brand moments (hero headline, winner). */
+.cp-grad-text {
+  background-image: var(--grad-text);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* Selected pill / tab surface. */
+.cp-selected {
+  background-image: var(--grad-brand-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 38%, transparent);
+  color: var(--text-primary);
+}
+
+/* Visible keyboard focus everywhere. */
+:where(button, a, input, select, textarea, [role="button"], [tabindex]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 8px;
 }
 
 .cp-accent-btn:active {
