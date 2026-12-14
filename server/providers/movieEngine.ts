@@ -1356,24 +1356,24 @@ export async function enrichMoviesBatch(
         const dbPatch = dbHits.get(key);
 
         const ratingsMap = new Map<string, Rating>();
-        // Ratings found by a title search (client-supplied title) are returned but never persisted.
-        const titleDerived = new Set<string>();
-        let titleDerivedSentiment = false;
-        const addRatings = (list: Rating[] | undefined) => {
+        // Provenance per rating object: only ratings fetched by the validated IMDb id are persisted.
+        const trusted = new WeakSet<Rating>();
+        const addRatings = (list: Rating[] | undefined, isTrusted = false) => {
           for (const r of list || []) {
             if (!r?.isAvailable) continue;
             const cur = ratingsMap.get(r.providerId);
             if (!cur || (!cur.breakdown && r.breakdown)) {
               ratingsMap.set(r.providerId, r);
+              if (isTrusted) trusted.add(r);
             }
           }
         };
 
-        addRatings(dbPatch?.ratings);
+        addRatings(dbPatch?.ratings, true);
         if (item.imdbId) {
           const syncImdb = lookupImdbRatingSync(item.imdbId);
           if (syncImdb && !ratingsMap.has('imdb_omdb')) {
-            ratingsMap.set('imdb_omdb', {
+            const imdbRating: Rating = {
               provider: 'IMDb',
               providerId: 'imdb_omdb',
               value: Number(syncImdb.rating.toFixed(1)),
@@ -1384,7 +1384,9 @@ export async function enrichMoviesBatch(
               updatedAt: new Date().toISOString(),
               isAvailable: true,
               attributionNote: 'IMDb Official Dataset',
-            });
+            };
+            ratingsMap.set('imdb_omdb', imdbRating);
+            trusted.add(imdbRating);
           }
         }
         addRatings(getCachedRtRatingsByTitle(item.title, item.releaseYear ?? null, item.mediaType ?? null));
@@ -1393,7 +1395,8 @@ export async function enrichMoviesBatch(
 
         let boxOfficeAmount = dbPatch?.boxOfficeAmount ?? null;
         let budgetAmount = dbPatch?.budgetAmount ?? null;
-        let reviewSentiment = dbPatch?.reviewSentiment ?? mcCached?.sentiment ?? null;
+        const trustedSentiment = dbPatch?.reviewSentiment ?? null;
+        let reviewSentiment = trustedSentiment ?? mcCached?.sentiment ?? null;
         let awards = dbPatch?.awards ?? null;
         let runtime = dbPatch?.runtime ?? null;
         let genres: Genre[] = dbPatch?.genres || [];
@@ -1413,10 +1416,7 @@ export async function enrichMoviesBatch(
               includeFullScorecard: false,
             })
               .then((list) => {
-                if (list.length > 0) {
-                  for (const r of list) if (!ratingsMap.has(r.providerId)) titleDerived.add(r.providerId);
-                  addRatings(list);
-                }
+                if (list.length > 0) addRatings(list);
               })
               .catch(() => {})
           );
@@ -1427,12 +1427,8 @@ export async function enrichMoviesBatch(
             lookupMetacriticByTitle(item.title, item.mediaType ?? null, item.releaseYear ?? null)
               .then((mc) => {
                 if (mc.ratings.length > 0) {
-                  for (const r of mc.ratings) if (!ratingsMap.has(r.providerId)) titleDerived.add(r.providerId);
                   addRatings(mc.ratings);
-                  if (!reviewSentiment && mc.sentiment) {
-                    reviewSentiment = mc.sentiment;
-                    titleDerivedSentiment = true;
-                  }
+                  if (!reviewSentiment && mc.sentiment) reviewSentiment = mc.sentiment;
                 }
               })
               .catch(() => {})
@@ -1449,7 +1445,7 @@ export async function enrichMoviesBatch(
                     (r.providerId === 'rotten_tomatoes_critics' || r.providerId === 'metacritic_omdb')
                 );
                 if (found.length > 0) {
-                  addRatings(found);
+                  addRatings(found, true);
                   fetchedLive = true;
                 }
               })
@@ -1468,7 +1464,7 @@ export async function enrichMoviesBatch(
                 }
                 if (!awards && meta.awards) awards = meta.awards;
                 if (meta.rating && !ratingsMap.has('imdb_omdb')) {
-                  addRatings([meta.rating]);
+                  addRatings([meta.rating], true);
                 }
                 fetchedLive = true;
               })
@@ -1518,10 +1514,10 @@ export async function enrichMoviesBatch(
             toSave.push({
               cacheKey: key,
               imdbId: item.imdbId,
-              ratings: mergedRatings.filter((r) => !titleDerived.has(r.providerId)),
+              ratings: mergedRatings.filter((r) => trusted.has(r)),
               boxOfficeAmount,
               budgetAmount,
-              reviewSentiment: titleDerivedSentiment ? null : reviewSentiment,
+              reviewSentiment: trustedSentiment,
               awards,
               runtime,
               genres,
