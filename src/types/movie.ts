@@ -101,6 +101,48 @@ export interface ImageAsset {
 }
 
 
+export type BoxOfficeResearchMode =
+  | 'worldwide'
+  | 'domestic'
+  | 'inflation'
+  | 'budget'
+  | 'multiple'
+  | 'opening'
+  | 'decade';
+
+export type BoxOfficeDecadeFilter = 'all' | '2020s' | '2010s' | '2000s' | '1990s' | 'classic';
+
+export interface InflationAdjustmentInfo {
+  nominalAmount: number;
+  adjustedAmount: number;
+  currency: 'USD';
+  marketScope: 'US Domestic';
+  releaseYear: number;
+  referenceYear: number;
+  indexSource: 'US BLS CPI-U Annual Average';
+  cpiReleaseYear: number;
+  cpiReferenceYear: number;
+  note: string;
+}
+
+export interface MovieBoxOfficeBreakdown {
+  worldwideAmount: number | null;
+  domesticAmount: number | null;
+  internationalAmount: number | null;
+  openingWeekendAmount: number | null;
+  budgetAmount: number | null;
+  grossToBudgetMultiple: number | null;
+  budgetUndisclosed?: boolean;
+  inflationAdjustedDomestic?: InflationAdjustmentInfo | null;
+  inflationUnavailableReason?: string | null;
+  sources: {
+    worldwide?: string | null;
+    domestic?: string | null;
+    opening?: string | null;
+    budget?: string | null;
+  };
+}
+
 export interface MovieSummary {
   id: string;
   tmdbId: number | null;
@@ -129,7 +171,19 @@ export interface MovieSummary {
   boxOfficeAmount?: number | null;
   budgetAmount?: number | null;
   budgetUndisclosed?: boolean;
+  boxOfficeBreakdown?: MovieBoxOfficeBreakdown | null;
   reviewSentiment?: string | null;
+}
+
+export interface BoxOfficeResearchResponse {
+  mode: BoxOfficeResearchMode;
+  decade: BoxOfficeDecadeFilter;
+  results: MovieSummary[];
+  totalPages: number;
+  provider: 'tmdb' | 'wikidata' | 'google_search';
+  fallbackNotice: string | null;
+  methodologyNote: string;
+  referenceYear: number;
 }
 
 export interface Movie extends MovieSummary {
@@ -468,3 +522,32 @@ export interface DuelTasteEvent {
   loserYear: number | null;
   timestamp: string;
 }
+
+export interface MovieBatchEnrichmentPatch {
+  ratings: Rating[];
+  boxOfficeAmount?: number | null;
+  budgetAmount?: number | null;
+  budgetUndisclosed?: boolean;
+  reviewSentiment?: string | null;
+  awards?: string | null;
+  runtime?: number | null;
+  genres?: Genre[];
+}
+
+export interface AiParsedQueryResult {
+  filters: Partial<DiscoverFilters>;
+  explanation: string;
+  modelUsed: string;
+}
+
+export interface SharedRankingSnapshot {
+  slug: string;
+  title: string;
+  creatorName: string;
+  winnerId: string | null;
+  items: MovieSummary[];
+  ratingsMap: Record<string, number>;
+  viewCount: number;
+  createdAt: string;
+}
+

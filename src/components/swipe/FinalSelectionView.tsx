@@ -1,6 +1,9 @@
 import {
+  Check,
   Info,
+  Loader2,
   RotateCcw,
+  Share2,
   Sparkles,
   Star,
   Swords,
@@ -8,6 +11,7 @@ import {
   Trophy,
 } from 'lucide-react';
 import { useState } from 'react';
+import { createSharedRankingApi } from '../../lib/api/client';
 import {
   formatMoneyCompact,
   formatRatingStrip,
@@ -27,6 +31,7 @@ import { MovieArtwork } from '../movie/MovieArtwork';
 interface FinalSelectionViewProps {
   lang: AppLanguage;
   activeList: MovieList;
+  creatorName?: string;
   movieUserStates: Record<string, MovieUserState>;
   userRatingMap: Map<string, number>;
   onSelectWinner: (movieId: string | null) => void;
@@ -42,6 +47,7 @@ interface FinalSelectionViewProps {
 export function FinalSelectionView({
   lang,
   activeList,
+  creatorName = '',
   movieUserStates,
   userRatingMap,
   onSelectWinner,
@@ -54,6 +60,10 @@ export function FinalSelectionView({
 }: FinalSelectionViewProps) {
   const t = COPY[lang];
   const [ratingTargetMovie, setRatingTargetMovie] = useState<MovieSummary | null>(null);
+  const [shareLoading, setShareLoading] = useState(false);
+  const [shareUrl, setShareUrl] = useState<string | null>(null);
+  const [shareCopied, setShareCopied] = useState(false);
+  const [shareError, setShareError] = useState<string | null>(null);
 
   const itemMap = new Map(activeList.items.map((item) => [item.movieId, item.movie]));
   const orderedIds =
@@ -101,6 +111,44 @@ export function FinalSelectionView({
       ? `"${activeList.name}" ro'yxatimdagi duel natijalarini (#1 ${winnerMovie?.title || ''}) mening baholarim va didim asosida tahlil qilib ber.`
       : `Compare my duel ranking for "${activeList.name}" (winner: ${winnerMovie?.title || ''}) against my taste profile and 0.0–10.0 ratings.`;
 
+  const handleShareRanking = async () => {
+    if (shareLoading) return;
+    setShareLoading(true);
+    setShareError(null);
+    setShareCopied(false);
+    try {
+      const itemsToShare = rankedMovies.slice(0, 50);
+      const ratingsPayload: Record<string, number> = {};
+      for (const m of itemsToShare) {
+        const val = userRatingMap.get(m.id);
+        if (typeof val === 'number' && Number.isFinite(val)) {
+          ratingsPayload[m.id] = val;
+        }
+      }
+      const { slug } = await createSharedRankingApi({
+        title: activeList.name,
+        creatorName,
+        winnerId: winnerMovie?.id ?? null,
+        items: itemsToShare,
+        ratingsMap: ratingsPayload,
+      });
+      const builtUrl = `${window.location.origin}/?share=${encodeURIComponent(slug)}`;
+      setShareUrl(builtUrl);
+      if (navigator.clipboard?.writeText) {
+        try {
+          await navigator.clipboard.writeText(builtUrl);
+          setShareCopied(true);
+        } catch {
+          setShareCopied(false);
+        }
+      }
+    } catch {
+      setShareError(t.final.shareFailed);
+    } finally {
+      setShareLoading(false);
+    }
+  };
+
   return (
     <div className="mx-auto max-w-5xl space-y-8 pb-20">
       {/* Winner Spotlight */}
@@ -114,6 +162,27 @@ export function FinalSelectionView({
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={shareLoading}
+                onClick={() => void handleShareRanking()}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--accent)] disabled:opacity-60"
+              >
+                {shareLoading ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent)]" />
+                ) : shareCopied ? (
+                  <Check className="h-3.5 w-3.5 text-[var(--success)]" />
+                ) : (
+                  <Share2 className="h-3.5 w-3.5 text-[var(--accent)]" />
+                )}
+                <span>
+                  {shareLoading
+                    ? t.final.sharing
+                    : shareCopied
+                    ? t.final.shareCopied
+                    : t.final.shareRanking}
+                </span>
+              </button>
               <button
                 type="button"
                 onClick={() => onCompareWithAssistant(comparePrompt)}
@@ -140,6 +209,26 @@ export function FinalSelectionView({
               </button>
             </div>
           </div>
+
+          {(shareUrl || shareError) && (
+            <div className="cp-inset flex flex-wrap items-center gap-2 rounded-xl px-3 py-2 text-xs">
+              {shareError ? (
+                <span className="text-[var(--danger)]">{shareError}</span>
+              ) : shareUrl ? (
+                <>
+                  <span className="font-medium text-[var(--text-secondary)]">{t.final.shareLinkLabel}</span>
+                  <input
+                    type="text"
+                    readOnly
+                    value={shareUrl}
+                    onFocus={(e) => e.currentTarget.select()}
+                    aria-label={t.final.shareLinkLabel}
+                    className="min-w-0 flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                  />
+                </>
+              ) : null}
+            </div>
+          )}
 
           <div className="flex flex-col gap-5 sm:flex-row sm:items-start">
             <button

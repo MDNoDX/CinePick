@@ -1,14 +1,22 @@
 import 'dotenv/config';
 import express from 'express';
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import type { DiscoverFilters, SystemHealthResponse } from './src/types/movie.ts';
+import type {
+  BoxOfficeDecadeFilter,
+  BoxOfficeResearchMode,
+  DiscoverFilters,
+  SharedRankingSnapshot,
+  SystemHealthResponse,
+} from './src/types/movie.ts';
 import {
   chatWithCurator,
   generateConversationTitle,
   getGeminiHealth,
+  parseNaturalSearchQuery,
   recommendFromCandidates,
   streamAssistantChat,
 } from './server/ai/gemini.ts';
@@ -16,7 +24,9 @@ import { aiCache, movieCache } from './server/lib/cache.ts';
 import { sanitizeErrorMessage, UpstreamError } from './server/lib/http.ts';
 import {
   discoverMovies,
+  enrichMoviesBatch,
   getAllMovieProviderHealth,
+  getBoxOfficeResearch,
   getCatalogRuntimeBounds,
   getHomeRecommendations,
   getMovieById,
@@ -31,9 +41,11 @@ import { optionalAuth, requireAuth, type AuthRequest } from './src/middleware/au
 import {
   ConflictError,
   createOrUpdateList,
+  createSharedRankingRecord,
   deleteAssistantConversation,
   deleteListForUser,
   ensureUserRecord,
+  getSharedRankingRecord,
   getUserBootstrap,
   importUserSnapshot,
   recordDuelTasteEvent,
@@ -315,8 +327,34 @@ app.get('/api/movies/discover', async (req, res) => {
     page: Math.max(1, Math.min(20, Number(req.query.page) || 1)),
   };
 
+  const fast = req.query.fast === '1' || req.query.fast === 'true';
+
   try {
-    const data = await discoverMovies(filters, lang);
+    const data = await discoverMovies(filters, lang, { fast });
+    return res.json(data);
+  } catch (err) {
+    const status = err instanceof UpstreamError ? err.status : 502;
+    return res.status(status).json({ error: sanitizeErrorMessage(err) });
+  }
+});
+
+app.get('/api/movies/box-office', async (req, res) => {
+  const modeRaw = typeof req.query.mode === 'string' ? req.query.mode : 'worldwide';
+  const decadeRaw = typeof req.query.decade === 'string' ? req.query.decade : 'all';
+  const mtRaw = typeof req.query.mediaType === 'string' ? req.query.mediaType : 'all';
+  const lang = req.query.lang === 'uz' ? 'uz' : 'en';
+  const page = Math.max(1, Math.min(20, Number(req.query.page) || 1));
+  const fast = req.query.fast === '1' || req.query.fast === 'true';
+
+  const allowedModes = new Set(['worldwide', 'domestic', 'inflation', 'budget', 'multiple', 'opening', 'decade']);
+  const allowedDecades = new Set(['all', '2020s', '2010s', '2000s', '1990s', 'classic']);
+
+  const mode = (allowedModes.has(modeRaw) ? modeRaw : 'worldwide') as BoxOfficeResearchMode;
+  const decade = (allowedDecades.has(decadeRaw) ? decadeRaw : 'all') as BoxOfficeDecadeFilter;
+  const mediaType = (ALLOWED_MEDIA_TYPES.has(mtRaw) ? mtRaw : 'all') as DiscoverFilters['mediaType'];
+
+  try {
+    const data = await getBoxOfficeResearch({ mode, decade, mediaType, page, fast, lang });
     return res.json(data);
   } catch (err) {
     const status = err instanceof UpstreamError ? err.status : 502;
@@ -413,6 +451,34 @@ app.post('/api/movies/enrich', async (req, res) => {
   }
 });
 
+app.post('/api/movies/enrich-batch', async (req, res) => {
+  const schema = z.object({
+    items: z
+      .array(
+        z.object({
+          id: z.string().min(1).max(160),
+          imdbId: z.string().nullable().optional(),
+          title: z.string().min(1).max(200),
+          releaseYear: z.number().int().min(1888).max(2035).nullable().optional(),
+          mediaType: z.enum(['movie', 'series', 'animation']).nullable().optional(),
+        })
+      )
+      .max(24),
+  });
+
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Invalid batch enrichment payload.' });
+  }
+
+  try {
+    const patches = await enrichMoviesBatch(parsed.data.items);
+    return res.json({ patches });
+  } catch (err) {
+    return res.status(502).json({ error: sanitizeErrorMessage(err) });
+  }
+});
+
 app.post('/api/home/recommendations', optionalAuth, async (req: AuthRequest, res) => {
   const schema = z.object({
     lang: z.enum(['en', 'uz']).optional().default('en'),
@@ -421,6 +487,8 @@ app.post('/api/home/recommendations', optionalAuth, async (req: AuthRequest, res
     listMovieIds: z.array(z.string()).max(300).default([]),
     excludeShownIds: z.array(z.string()).max(200).default([]),
     refreshNonce: z.number().int().min(0).max(500).optional().default(0),
+    limit: z.number().int().min(1).max(24).optional().default(6),
+    strictExcludeShown: z.boolean().optional().default(false),
     userStates: z
       .array(
         z.object({
@@ -483,6 +551,8 @@ app.post('/api/home/recommendations', optionalAuth, async (req: AuthRequest, res
       listMovieIds,
       excludeShownIds: parsed.data.excludeShownIds,
       refreshNonce: parsed.data.refreshNonce,
+      limit: parsed.data.limit,
+      strictExcludeShown: parsed.data.strictExcludeShown,
       lang: parsed.data.lang,
     });
     return res.json({ recommendations: items });
@@ -644,6 +714,97 @@ app.post('/api/ai/chat/stream', async (req, res) => {
     sendEvent({ type: 'error', error: sanitizeErrorMessage(err) });
   } finally {
     res.end();
+  }
+});
+
+app.post('/api/ai/parse-query', async (req, res) => {
+  const ip = req.ip || 'local';
+  if (!checkAiRateLimit(ip)) {
+    return res.status(429).json({ error: 'Too many AI requests. Please retry in a minute.' });
+  }
+
+  const schema = z.object({
+    query: z.string().trim().min(2).max(300),
+    lang: z.enum(['en', 'uz']).optional().default('en'),
+  });
+
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Enter a descriptive movie search query (2–300 chars).' });
+  }
+
+  try {
+    const genres = await getMovieGenres();
+    const result = await parseNaturalSearchQuery(parsed.data.query, genres, parsed.data.lang);
+    return res.json(result);
+  } catch (err) {
+    const status = err instanceof UpstreamError ? err.status : 502;
+    return res.status(status).json({ error: sanitizeErrorMessage(err) });
+  }
+});
+
+// ==================== SHAREABLE RANKING SNAPSHOTS ====================
+
+app.post('/api/share', optionalAuth, async (req: AuthRequest, res) => {
+  const schema = z.object({
+    title: z.string().trim().min(1).max(120),
+    creatorName: z.string().trim().max(80).optional().default(''),
+    winnerId: z.string().max(160).nullable().optional().default(null),
+    items: z.array(MovieSummarySchema).min(1).max(50),
+    ratingsMap: z.record(z.string(), z.number().min(0).max(10)).default({}),
+  });
+
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Invalid shared ranking payload.' });
+  }
+
+  try {
+    let userId: number | null = null;
+    if (req.user) {
+      try {
+        const dbUser = await ensureUserRecord(req.user);
+        userId = dbUser.id;
+      } catch {
+        userId = null;
+      }
+    }
+
+    const slug = randomBytes(6).toString('base64url').slice(0, 8);
+    const snapshot = await createSharedRankingRecord({
+      slug,
+      userId,
+      title: parsed.data.title,
+      creatorName: parsed.data.creatorName,
+      winnerId: parsed.data.winnerId,
+      items: parsed.data.items,
+      ratingsMap: parsed.data.ratingsMap,
+    });
+
+    movieCache.set(`share:${slug}`, snapshot, 1000 * 60 * 60 * 24 * 7);
+    return res.status(201).json({ slug, snapshot });
+  } catch (err) {
+    return res.status(500).json({ error: sanitizeErrorMessage(err) });
+  }
+});
+
+app.get('/api/share/:slug', async (req, res) => {
+  const slug = String(req.params.slug || '').trim();
+  if (!/^[A-Za-z0-9_-]{4,24}$/.test(slug)) {
+    return res.status(400).json({ error: 'Invalid share slug.' });
+  }
+
+  try {
+    const fromDb = await getSharedRankingRecord(slug);
+    const cached = movieCache.get<SharedRankingSnapshot>(`share:${slug}`)?.value ?? null;
+    const snapshot = fromDb || cached;
+    if (!snapshot) {
+      return res.status(404).json({ error: 'Shared ranking was not found.' });
+    }
+    movieCache.set(`share:${slug}`, snapshot, 1000 * 60 * 60 * 24 * 7);
+    return res.json({ snapshot });
+  } catch (err) {
+    return res.status(500).json({ error: sanitizeErrorMessage(err) });
   }
 });
 

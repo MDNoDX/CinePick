@@ -1,35 +1,47 @@
+import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import {
   Check,
   ChevronDown,
   ChevronUp,
   Clock,
-  Film,
+  Info,
   Loader2,
   Plus,
   Search,
   SlidersHorizontal,
   Sparkles,
   Star,
+  Tags,
   Trash2,
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   discoverMoviesApi,
-  fetchGenresApi,
-  fetchRuntimeBoundsApi,
-  searchMoviesApi,
-  suggestMoviesApi,
+  enrichMoviesBatchApi,
+  parseNaturalSearchQueryApi,
 } from '../lib/api/client';
+import {
+  fetchBoxOfficeResearchQueryFn,
+  fetchGenresQueryFn,
+  fetchRuntimeBoundsQueryFn,
+  fetchSearchQueryFn,
+  fetchSuggestQueryFn,
+  queryKeys,
+  serializeDiscoverFiltersKey,
+} from '../lib/queries';
 import { formatLanguageLabel, formatMoneyCompact, getPrimaryRating } from '../lib/assets';
 import { type AppLanguage, COPY, getGenreLineLocalized, translateGenreName } from '../lib/i18n';
 import type {
+  BoxOfficeDecadeFilter,
+  BoxOfficeResearchMode,
   DiscoverFilters,
   DiscoverMediaType,
-  Genre,
+  MovieBatchEnrichmentPatch,
   MovieList,
   MovieSummary,
   MovieUserState,
+  Rating,
   RuntimeBoundsInfo,
   WatchStatus,
 } from '../types/movie';
@@ -92,6 +104,25 @@ const CATEGORY_KEYS: DiscoverFilters['category'][] = [
   'thriller',
   'mystery',
   'crime',
+];
+
+const BOX_OFFICE_MODES: BoxOfficeResearchMode[] = [
+  'worldwide',
+  'domestic',
+  'inflation',
+  'budget',
+  'multiple',
+  'opening',
+  'decade',
+];
+
+const BOX_OFFICE_DECADES: BoxOfficeDecadeFilter[] = [
+  'all',
+  '2020s',
+  '2010s',
+  '2000s',
+  '1990s',
+  'classic',
 ];
 
 const DEFAULT_RUNTIME_BOUNDS: RuntimeBoundsInfo = {
@@ -174,6 +205,35 @@ function readFiltersFromUrl(initialCategory: DiscoverFilters['category']): {
   };
 }
 
+function mergeRatingsWithPatch(existing: Rating[], incoming: Rating[]): Rating[] {
+  const byProvider = new Map<string, Rating>();
+  for (const r of existing) {
+    byProvider.set(r.providerId, r);
+  }
+  for (const r of incoming) {
+    const prev = byProvider.get(r.providerId);
+    if (!prev || (!prev.isAvailable && r.isAvailable) || (r.breakdown?.reviewCount && !prev.breakdown?.reviewCount)) {
+      byProvider.set(r.providerId, r);
+    }
+  }
+  return Array.from(byProvider.values());
+}
+
+function mergeMovieWithPatch(movie: MovieSummary, patch?: MovieBatchEnrichmentPatch): MovieSummary {
+  if (!patch) return movie;
+  return {
+    ...movie,
+    ratings: patch.ratings?.length ? mergeRatingsWithPatch(movie.ratings, patch.ratings) : movie.ratings,
+    boxOfficeAmount: movie.boxOfficeAmount ?? patch.boxOfficeAmount ?? null,
+    budgetAmount: movie.budgetAmount ?? patch.budgetAmount ?? null,
+    budgetUndisclosed: movie.budgetUndisclosed ?? patch.budgetUndisclosed,
+    reviewSentiment: movie.reviewSentiment ?? patch.reviewSentiment ?? null,
+    awards: movie.awards ?? patch.awards ?? null,
+    runtime: movie.runtime ?? patch.runtime ?? null,
+    genres: movie.genres.length > 0 ? movie.genres : patch.genres ?? [],
+  };
+}
+
 function HighlightMatch({ text, query }: { text: string; query: string }) {
   const clean = query.trim();
   if (!clean) return <>{text}</>;
@@ -218,30 +278,118 @@ export function SearchView({
 
   // Search state
   const [query, setQuery] = useState(initialQuery || initialFromUrl.urlQuery);
-  const [searchResults, setSearchResults] = useState<MovieSummary[]>([]);
-  const [totalResults, setTotalResults] = useState(0);
-  const [searchLoading, setSearchLoading] = useState(false);
-  const [searchError, setSearchError] = useState<string | null>(null);
-  const [hasSearched, setHasSearched] = useState(false);
+  const [debouncedQuery, setDebouncedQuery] = useState((initialQuery || initialFromUrl.urlQuery).trim());
+  const [submittedQuery, setSubmittedQuery] = useState('');
   const [activeSuggestionIdx, setActiveSuggestionIdx] = useState(-1);
   const [showDropdown, setShowDropdown] = useState(false);
 
   // Curated Discovery & Filters state
   const [filters, setFilters] = useState<DiscoverFilters>(initialFromUrl.filters);
-  const [genres, setGenres] = useState<Genre[]>([]);
-  const [runtimeBounds, setRuntimeBounds] = useState<RuntimeBoundsInfo>(DEFAULT_RUNTIME_BOUNDS);
-  const [discoverMovies, setDiscoverMovies] = useState<MovieSummary[]>([]);
-  const [discoverTotalPages, setDiscoverTotalPages] = useState(1);
-  const [discoverLoading, setDiscoverLoading] = useState(true);
-  const [discoverLoadingMore, setDiscoverLoadingMore] = useState(false);
+  const [boMode, setBoMode] = useState<BoxOfficeResearchMode>('worldwide');
+  const [boDecade, setBoDecade] = useState<BoxOfficeDecadeFilter>('all');
   const [showFilters, setShowFilters] = useState(false);
   const [showGenresDrawer, setShowGenresDrawer] = useState(false);
+  const [enrichmentPatches, setEnrichmentPatches] = useState<Record<string, MovieBatchEnrichmentPatch>>({});
+  const [aiFilterLoading, setAiFilterLoading] = useState(false);
+  const [aiFilterBanner, setAiFilterBanner] = useState<string | null>(null);
+  const [aiFilterError, setAiFilterError] = useState<string | null>(null);
 
   const inputRef = useRef<HTMLInputElement>(null);
-  const lastExecutedRef = useRef<string>('');
+  const requestedEnrichIdsRef = useRef<Set<string>>(new Set());
   const prevInitialCategoryRef = useRef<DiscoverFilters['category']>(initialCategory);
 
+  const genresQuery = useQuery({
+    queryKey: queryKeys.genres(),
+    queryFn: fetchGenresQueryFn,
+    staleTime: 60 * 60_000,
+  });
+  const genres = genresQuery.data ?? [];
+
+  const runtimeBoundsQuery = useQuery({
+    queryKey: queryKeys.runtimeBounds(),
+    queryFn: fetchRuntimeBoundsQueryFn,
+    staleTime: 60 * 60_000,
+  });
+  const runtimeBounds = runtimeBoundsQuery.data ?? DEFAULT_RUNTIME_BOUNDS;
+
+  const trimmedQuery = query.trim();
+  const isSearchMode = trimmedQuery.length > 0;
   const activeMediaType: DiscoverMediaType = filters.mediaType || 'all';
+  const isBoxOfficeMode = !isSearchMode && filters.category === 'box_office_top_100';
+  const serializedFilters = useMemo(() => serializeDiscoverFiltersKey(filters), [filters]);
+
+  const discoverQuery = useInfiniteQuery({
+    queryKey: queryKeys.discover(lang, serializedFilters),
+    queryFn: ({ pageParam, signal }) =>
+      discoverMoviesApi({ ...filters, page: pageParam }, signal, lang, { fast: true }),
+    initialPageParam: 1,
+    getNextPageParam: (lastPage, allPages) =>
+      allPages.length < (lastPage.totalPages || 1) ? allPages.length + 1 : undefined,
+    placeholderData: keepPreviousData,
+    enabled: !isSearchMode && !isBoxOfficeMode,
+    staleTime: 5 * 60_000,
+  });
+
+  const boxOfficeQuery = useInfiniteQuery({
+    queryKey: queryKeys.boxOffice(lang, boMode, boDecade, activeMediaType),
+    queryFn: ({ pageParam, signal }) =>
+      fetchBoxOfficeResearchQueryFn(
+        {
+          mode: boMode,
+          decade: boDecade,
+          mediaType: activeMediaType,
+          page: pageParam,
+          fast: true,
+        },
+        lang,
+        signal
+      ),
+    initialPageParam: 1,
+    getNextPageParam: (lastPage, allPages) =>
+      allPages.length < (lastPage.totalPages || 1) ? allPages.length + 1 : undefined,
+    placeholderData: keepPreviousData,
+    enabled: isBoxOfficeMode,
+    staleTime: 5 * 60_000,
+  });
+
+  const activeCuratedPages = isBoxOfficeMode
+    ? boxOfficeQuery.data?.pages ?? []
+    : discoverQuery.data?.pages ?? [];
+  const boMethodologyNote = isBoxOfficeMode
+    ? boxOfficeQuery.data?.pages?.[0]?.methodologyNote ?? null
+    : null;
+
+  const rawDiscoverMovies = useMemo(() => {
+    const seen = new Set<string>();
+    const combined: MovieSummary[] = [];
+    for (const page of activeCuratedPages) {
+      for (const m of page.results) {
+        if (!seen.has(m.id)) {
+          seen.add(m.id);
+          combined.push(m);
+        }
+      }
+    }
+    return combined;
+  }, [activeCuratedPages]);
+
+  const discoverMovies = useMemo(
+    () => rawDiscoverMovies.map((m) => mergeMovieWithPatch(m, enrichmentPatches[m.id])),
+    [rawDiscoverMovies, enrichmentPatches]
+  );
+
+  const isDiscoverInitialLoading = isBoxOfficeMode
+    ? boxOfficeQuery.isLoading ||
+      (boxOfficeQuery.isFetching && !boxOfficeQuery.isFetchingNextPage && rawDiscoverMovies.length === 0)
+    : discoverQuery.isLoading ||
+      (discoverQuery.isFetching && !discoverQuery.isFetchingNextPage && rawDiscoverMovies.length === 0);
+  const discoverLoadingMore = isBoxOfficeMode
+    ? boxOfficeQuery.isFetchingNextPage
+    : discoverQuery.isFetchingNextPage;
+  const discoverHasNextPage = isBoxOfficeMode ? boxOfficeQuery.hasNextPage : discoverQuery.hasNextPage;
+  const fetchNextDiscoverPage = isBoxOfficeMode
+    ? boxOfficeQuery.fetchNextPage
+    : discoverQuery.fetchNextPage;
   const activeRuntimeCeiling = useMemo(() => {
     if (activeMediaType === 'series') return runtimeBounds.seriesEpisodeMaxMinutes;
     if (activeMediaType === 'animation') return runtimeBounds.animationMaxMinutes;
@@ -273,11 +421,7 @@ export function SearchView({
     if (current.includes(gId)) {
       next = current.filter((id) => id !== gId);
     } else {
-      if (current.length >= 3) {
-        next = [...current.slice(1), gId];
-      } else {
-        next = [...current, gId];
-      }
+      next = [...current, gId];
     }
 
     setFilters((prev) => ({
@@ -313,9 +457,16 @@ export function SearchView({
   }, [initialCategory]);
 
   useEffect(() => {
-    fetchGenresApi().then(setGenres).catch(() => {});
-    fetchRuntimeBoundsApi().then(setRuntimeBounds).catch(() => {});
-  }, []);
+    if (!showFilters && !showGenresDrawer) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowFilters(false);
+        setShowGenresDrawer(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [showFilters, showGenresDrawer]);
 
   // Sync active filters & search query to URL parameters cleanly
   useEffect(() => {
@@ -334,103 +485,120 @@ export function SearchView({
     window.history.replaceState(null, '', nextUrl);
   }, [filters, query]);
 
-  // Live 1-character debounced autocomplete search
+  // Remember discovered items & run non-blocking background batch enrichment
   useEffect(() => {
-    const trimmed = query.trim();
-    const searchSig = `${trimmed}|${activeMediaType}`;
-    if (!trimmed) {
-      setSearchResults([]);
-      setTotalResults(0);
-      setSearchError(null);
-      setHasSearched(false);
-      setSearchLoading(false);
-      return;
+    if (isSearchMode || rawDiscoverMovies.length === 0) return;
+    onRememberMovies?.(discoverMovies);
+
+    const needsEnrichment = discoverMovies.filter((m) => {
+      if (requestedEnrichIdsRef.current.has(m.id)) return false;
+      const hasRt = m.ratings.some((r) => r.providerId === 'rotten_tomatoes_critics' && r.isAvailable);
+      const hasMc = m.ratings.some((r) => r.providerId === 'metacritic_omdb' && r.isAvailable);
+      const needsBox = filters.category === 'box_office_top_100' && !m.boxOfficeAmount;
+      return !hasRt || !hasMc || needsBox;
+    });
+
+    if (needsEnrichment.length === 0) return;
+
+    const batch = needsEnrichment.slice(0, 24);
+    for (const item of batch) {
+      requestedEnrichIdsRef.current.add(item.id);
     }
 
-    if (searchSig === lastExecutedRef.current) return;
-
     const controller = new AbortController();
-    setSearchLoading(true);
-    setSearchError(null);
-
-    const timer = window.setTimeout(async () => {
-      try {
-        const res = await suggestMoviesApi(trimmed, controller.signal, activeMediaType);
-        lastExecutedRef.current = searchSig;
-        setSearchResults(res.results);
-        setTotalResults(res.totalResults);
-        setHasSearched(true);
-        setActiveSuggestionIdx(-1);
-        onRememberMovies?.(res.results);
-      } catch (err) {
-        if ((err as Error).name === 'AbortError') return;
-        setSearchError(err instanceof Error ? err.message : 'Search error.');
-        setHasSearched(true);
-      } finally {
-        setSearchLoading(false);
-      }
-    }, 140);
-
-    return () => {
-      window.clearTimeout(timer);
-      controller.abort();
-    };
-  }, [query, activeMediaType, onRememberMovies]);
-
-  // Curated Discovery loader (replaces page=1 or appends page > 1)
-  useEffect(() => {
-    if (query.trim().length > 0) return;
-
-    const controller = new AbortController();
-    const isAppend = (filters.page ?? 1) > 1;
-    if (isAppend) setDiscoverLoadingMore(true);
-    else setDiscoverLoading(true);
-
-    discoverMoviesApi(filters, controller.signal, lang)
-      .then((res) => {
-        setDiscoverTotalPages(res.totalPages || 1);
-        setDiscoverMovies((prev) => {
-          if (!isAppend) return res.results;
-          const seen = new Set(prev.map((m) => m.id));
-          return [...prev, ...res.results.filter((m) => !seen.has(m.id))];
-        });
-        onRememberMovies?.(res.results);
+    enrichMoviesBatchApi(
+      batch.map((m) => ({
+        id: m.id,
+        imdbId: m.imdbId,
+        title: m.originalTitle || m.title,
+        releaseYear: m.releaseYear,
+        mediaType: m.mediaType ?? null,
+      })),
+      controller.signal
+    )
+      .then((patches) => {
+        if (!patches || Object.keys(patches).length === 0) return;
+        setEnrichmentPatches((prev) => ({ ...prev, ...patches }));
+        const patchedList = batch
+          .filter((m) => patches[m.id])
+          .map((m) => mergeMovieWithPatch(m, patches[m.id]));
+        if (patchedList.length > 0) {
+          onRememberMovies?.(patchedList);
+        }
       })
-      .catch((err) => {
-        if ((err as Error).name === 'AbortError') return;
-      })
-      .finally(() => {
-        setDiscoverLoading(false);
-        setDiscoverLoadingMore(false);
-      });
+      .catch(() => {});
 
     return () => controller.abort();
-  }, [filters, lang, query, onRememberMovies]);
+  }, [isSearchMode, rawDiscoverMovies, discoverMovies, filters.category, onRememberMovies]);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  // Debounce autocomplete query cleanly for TanStack Query
+  useEffect(() => {
+    if (!trimmedQuery) {
+      setDebouncedQuery('');
+      setSubmittedQuery('');
+      setActiveSuggestionIdx(-1);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedQuery(trimmedQuery);
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [trimmedQuery]);
+
+  const isSubmittedActive = submittedQuery.length > 0 && submittedQuery === trimmedQuery;
+
+  const suggestQuery = useQuery({
+    queryKey: queryKeys.suggest(debouncedQuery, activeMediaType),
+    queryFn: ({ signal }) => fetchSuggestQueryFn(debouncedQuery, activeMediaType, signal),
+    enabled: debouncedQuery.length > 0 && !isSubmittedActive,
+    placeholderData: keepPreviousData,
+    staleTime: 2 * 60_000,
+  });
+
+  const fullSearchQuery = useQuery({
+    queryKey: queryKeys.search(lang, activeMediaType, submittedQuery),
+    queryFn: ({ signal }) => fetchSearchQueryFn(submittedQuery, 1, lang, activeMediaType, signal),
+    enabled: isSubmittedActive,
+    placeholderData: keepPreviousData,
+    staleTime: 3 * 60_000,
+  });
+
+  const activeSearchQuery = isSubmittedActive ? fullSearchQuery : suggestQuery;
+  const searchResults = useMemo(
+    () => (trimmedQuery ? activeSearchQuery.data?.results ?? [] : []),
+    [trimmedQuery, activeSearchQuery.data?.results]
+  );
+  const totalResults = trimmedQuery ? activeSearchQuery.data?.totalResults ?? 0 : 0;
+  const searchLoading =
+    Boolean(trimmedQuery) &&
+    (debouncedQuery !== trimmedQuery || activeSearchQuery.isFetching);
+  const searchError =
+    trimmedQuery && activeSearchQuery.error
+      ? activeSearchQuery.error instanceof Error
+        ? activeSearchQuery.error.message
+        : 'Search error.'
+      : null;
+  const hasSearched = Boolean(trimmedQuery) && activeSearchQuery.isFetched && debouncedQuery === trimmedQuery;
+
+  useEffect(() => {
+    if (searchResults.length > 0) {
+      setActiveSuggestionIdx(-1);
+      onRememberMovies?.(searchResults);
+    }
+  }, [searchResults, onRememberMovies]);
+
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmed = query.trim();
-    if (!trimmed) return;
+    if (!trimmedQuery) return;
     setShowDropdown(false);
-    onAddSearchHistory(trimmed);
+    onAddSearchHistory(trimmedQuery);
     if (activeSuggestionIdx >= 0 && searchResults[activeSuggestionIdx]) {
       onRememberMovies?.([searchResults[activeSuggestionIdx]]);
       onOpenDetails(searchResults[activeSuggestionIdx].id);
       return;
     }
-    setSearchLoading(true);
-    setSearchError(null);
-    try {
-      const res = await searchMoviesApi(trimmed, 1, undefined, lang, activeMediaType);
-      setSearchResults(res.results);
-      setTotalResults(res.totalResults);
-      setHasSearched(true);
-      onRememberMovies?.(res.results);
-    } catch (err) {
-      setSearchError(err instanceof Error ? err.message : 'Search error.');
-    } finally {
-      setSearchLoading(false);
-    }
+    setDebouncedQuery(trimmedQuery);
+    setSubmittedQuery(trimmedQuery);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -449,16 +617,75 @@ export function SearchView({
   };
 
   const handlePickSuggestion = (movie: MovieSummary) => {
-    onAddSearchHistory(query.trim() || movie.title);
+    onAddSearchHistory(trimmedQuery || movie.title);
     setShowDropdown(false);
     onRememberMovies?.([movie]);
     onOpenDetails(movie.id);
   };
 
-  const isSearchMode = query.trim().length > 0;
+  const handleApplyAiFilter = async () => {
+    if (trimmedQuery.length < 3 || aiFilterLoading) return;
+    setAiFilterLoading(true);
+    setAiFilterError(null);
+    setShowDropdown(false);
+    try {
+      const parsed = await parseNaturalSearchQueryApi(trimmedQuery, lang);
+      onAddSearchHistory(trimmedQuery);
+      setFilters({
+        category: parsed.filters.category || 'custom',
+        mediaType: parsed.filters.mediaType || 'all',
+        genreId: parsed.filters.genreId ?? parsed.filters.genreIds?.[0] ?? null,
+        genreIds: parsed.filters.genreIds ?? [],
+        minRating: null,
+        minImdbRating: parsed.filters.minImdbRating ?? null,
+        minRtRating: parsed.filters.minRtRating ?? null,
+        minMetascore: parsed.filters.minMetascore ?? null,
+        minBoxOffice: parsed.filters.minBoxOffice ?? null,
+        yearFrom: parsed.filters.yearFrom ?? null,
+        yearTo: parsed.filters.yearTo ?? null,
+        minRuntime: null,
+        maxRuntime: null,
+        runtimeTargetMinutes: parsed.filters.runtimeTargetMinutes ?? null,
+        language: null,
+        sortBy: parsed.filters.sortBy || 'popularity.desc',
+        page: 1,
+      });
+      setAiFilterBanner(parsed.explanation);
+      setDebouncedQuery('');
+      setSubmittedQuery('');
+      setQuery('');
+    } catch (err) {
+      setAiFilterError(err instanceof Error ? err.message : 'Unable to parse filter.');
+    } finally {
+      setAiFilterLoading(false);
+    }
+  };
+
+  const handleClearAiFilter = () => {
+    setAiFilterBanner(null);
+    setAiFilterError(null);
+    setFilters({
+      category: 'trending',
+      mediaType: 'all',
+      genreId: null,
+      genreIds: [],
+      minRating: null,
+      minImdbRating: null,
+      minRtRating: null,
+      minMetascore: null,
+      minBoxOffice: null,
+      yearFrom: null,
+      yearTo: null,
+      minRuntime: null,
+      maxRuntime: null,
+      runtimeTargetMinutes: null,
+      language: null,
+      sortBy: 'popularity.desc',
+      page: 1,
+    });
+  };
 
   const handleSelectMediaType = (nextType: DiscoverMediaType) => {
-    lastExecutedRef.current = '';
     const nextCeiling =
       nextType === 'series'
         ? runtimeBounds.seriesEpisodeMaxMinutes
@@ -514,7 +741,7 @@ export function SearchView({
         {/* Media Types */}
         <div
           role="tablist"
-          aria-label="Content type"
+          aria-label={t.search.contentTypeAria}
           className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-1 shrink-0"
         >
           {MEDIA_TYPES.map((mt) => {
@@ -541,7 +768,7 @@ export function SearchView({
         {/* Studio Charts */}
         <div
           role="tablist"
-          aria-label="Studio charts"
+          aria-label={t.search.studioChartsAria}
           className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-1"
         >
           {CHART_KEYS.map((ck) => {
@@ -604,35 +831,56 @@ export function SearchView({
             onFocus={() => setShowDropdown(true)}
             onBlur={() => window.setTimeout(() => setShowDropdown(false), 180)}
             onChange={(e) => {
-              lastExecutedRef.current = '';
+              setSubmittedQuery('');
               setQuery(e.target.value);
               setShowDropdown(true);
             }}
             onKeyDown={handleKeyDown}
             placeholder={t.search.placeholder}
             aria-label={t.search.title}
-            className="h-13 w-full rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] pl-12 pr-20 text-base text-[var(--text-primary)] placeholder:text-[var(--text-muted)] transition-colors focus:border-[var(--accent)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/25"
+            className={`h-13 w-full rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] pl-12 text-base text-[var(--text-primary)] placeholder:text-[var(--text-muted)] transition-colors focus:border-[var(--accent)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/25 ${
+              query.trim().length >= 3 ? 'pr-40' : 'pr-20'
+            }`}
           />
-          <div className="absolute right-3 top-1/2 flex -translate-y-1/2 items-center gap-1.5">
+          <div className="absolute right-2.5 top-1/2 flex -translate-y-1/2 items-center gap-1.5">
             {searchLoading && <Loader2 className="h-4 w-4 animate-spin text-[var(--accent)]" />}
+            {query.trim().length >= 3 && (
+              <button
+                type="button"
+                disabled={aiFilterLoading}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => void handleApplyAiFilter()}
+                className="cp-accent-btn inline-flex min-h-[34px] items-center gap-1.5 rounded-xl px-2.5 py-1 text-xs font-semibold whitespace-nowrap disabled:opacity-60"
+              >
+                {aiFilterLoading ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="h-3.5 w-3.5" />
+                )}
+                <span>{aiFilterLoading ? t.search.aiFilterApplying : t.search.aiFilter}</span>
+              </button>
+            )}
             {query && (
               <button
                 type="button"
                 onClick={() => {
-                  lastExecutedRef.current = '';
+                  setSubmittedQuery('');
+                  setDebouncedQuery('');
                   setQuery('');
-                  setSearchResults([]);
-                  setHasSearched(false);
                   inputRef.current?.focus();
                 }}
                 aria-label={t.common.clear}
-                className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-inset)] hover:text-[var(--text-primary)]"
+                className="flex h-10 w-10 sm:h-9 sm:w-9 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-inset)] hover:text-[var(--text-primary)]"
               >
                 <X className="h-4 w-4" />
               </button>
             )}
           </div>
         </form>
+
+        {aiFilterError && (
+          <p className="mt-2 text-xs text-[var(--danger)]">{aiFilterError}</p>
+        )}
 
         {/* Live 1-Char Autocomplete Dropdown */}
         {showDropdown && isSearchMode && searchResults.length > 0 && (
@@ -730,7 +978,8 @@ export function SearchView({
               key={term}
               type="button"
               onClick={() => {
-                lastExecutedRef.current = '';
+                setDebouncedQuery(term);
+                setSubmittedQuery(term);
                 setQuery(term);
               }}
               className="cp-surface min-h-[32px] rounded-lg px-3 py-1 text-xs text-[var(--text-primary)] hover:border-[var(--accent)]"
@@ -810,6 +1059,28 @@ export function SearchView({
       ) : (
         /* Curated Discovery & Filters Mode */
         <div className="space-y-5">
+          {aiFilterBanner && (
+            <div className="cp-surface flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--accent)]/40 px-4 py-3">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <Sparkles className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+                <div className="min-w-0">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--accent)]">
+                    {t.search.aiFilterBannerTitle}
+                  </p>
+                  <p className="text-xs text-[var(--text-primary)]">{aiFilterBanner}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleClearAiFilter}
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-3 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--text-primary)]"
+              >
+                <X className="h-3.5 w-3.5" />
+                <span>{t.search.aiFilterClear}</span>
+              </button>
+            </div>
+          )}
+
           {/* Primary Category Chips & Dedicated Genres Drawer Trigger */}
           <div className="flex flex-wrap items-center gap-2">
             {DISCOVERY_CATEGORIES.map((catId) => {
@@ -848,7 +1119,8 @@ export function SearchView({
                   : 'cp-surface text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
               }`}
             >
-              <span>🎭 {lang === 'uz' ? 'Janrlar' : 'Genres'}</span>
+              <Tags className="h-3.5 w-3.5" />
+              <span>{t.search.genresLabel}</span>
               {selectedGenreIds.length > 0 && (
                 <span className="flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--accent)] px-1 text-[10px] font-bold text-[var(--accent-ink)]">
                   {selectedGenreIds.length}
@@ -858,323 +1130,490 @@ export function SearchView({
             </button>
           </div>
 
-          {/* Dedicated Genres Multi-Select Drawer */}
+          {/* Dedicated Genres Multi-Select Drawer / Mobile Bottom Sheet */}
           {showGenresDrawer && (
-            <div className="cp-surface space-y-3 rounded-xl border border-[var(--border-subtle)] p-4 shadow-sm">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2.5">
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-semibold text-[var(--text-primary)]">
-                    {lang === 'uz' ? "Janrlar bo'yicha saralash (maksimal 3 ta)" : 'Filter by genres (up to 3)'}
-                  </span>
-                  <span className="font-mono text-[11px] text-[var(--text-muted)]">
-                    {selectedGenreIds.length}/3 {lang === 'uz' ? 'tanlandi' : 'selected'}
-                  </span>
-                </div>
-                {selectedGenreIds.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={handleClearGenres}
-                    className="text-xs text-[var(--accent)] hover:underline"
-                  >
-                    {lang === 'uz' ? 'Tozalash' : 'Clear all'}
-                  </button>
-                )}
-              </div>
-
-              <div className="flex flex-wrap gap-1.5">
-                {filteredGenres.map((g) => {
-                  const isSel = selectedGenreIds.includes(g.id);
-                  return (
-                    <button
-                      key={g.id}
-                      type="button"
-                      onClick={() => handleToggleGenre(g.id)}
-                      className={`inline-flex min-h-[32px] items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
-                        isSel
-                          ? 'cp-accent-btn font-semibold shadow-xs'
-                          : 'border border-[var(--border-subtle)] bg-[var(--bg-inset)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
-                      }`}
-                    >
-                      {isSel && <Check className="h-3 w-3 stroke-[3]" />}
-                      <span>{translateGenreName(g.name, lang)}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* Expandable Multi-Provider Rating & Range Filters */}
-          {showFilters && (
-            <div className="cp-surface grid grid-cols-1 gap-4 rounded-xl p-5 sm:grid-cols-2 lg:grid-cols-4">
-              <div className="space-y-1.5">
-                <label htmlFor="disc-imdb-rating" className="block text-xs font-medium text-[var(--text-secondary)]">
-                  IMDb {lang === 'uz' ? 'min ball' : 'Min Rating'}
-                </label>
-                <StyledSelect
-                  id="disc-imdb-rating"
-                  value={filters.minImdbRating ?? ''}
-                  onChange={(e) =>
-                    setFilters((prev) => ({
-                      ...prev,
-                      category: 'custom',
-                      minImdbRating: e.target.value ? Number(e.target.value) : null,
-                      page: 1,
-                    }))
-                  }
-                  className="h-10 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] pl-3 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-                >
-                  <option value="">{t.discover.anyScore}</option>
-                  <option value="6.5">6.5+</option>
-                  <option value="7">7.0+</option>
-                  <option value="7.5">7.5+</option>
-                  <option value="8">8.0+</option>
-                  <option value="8.5">8.5+</option>
-                </StyledSelect>
-              </div>
-
-              <div className="space-y-1.5">
-                <label htmlFor="disc-rt-rating" className="block text-xs font-medium text-[var(--text-secondary)]">
-                  Rotten Tomatoes {lang === 'uz' ? 'min foiz' : 'Min %'}
-                </label>
-                <StyledSelect
-                  id="disc-rt-rating"
-                  value={filters.minRtRating ?? ''}
-                  onChange={(e) =>
-                    setFilters((prev) => ({
-                      ...prev,
-                      category: 'custom',
-                      minRtRating: e.target.value ? Number(e.target.value) : null,
-                      page: 1,
-                    }))
-                  }
-                  className="h-10 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] pl-3 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-                >
-                  <option value="">{t.discover.anyScore}</option>
-                  <option value="60">60%+</option>
-                  <option value="70">70%+</option>
-                  <option value="80">80%+</option>
-                  <option value="90">90%+</option>
-                </StyledSelect>
-              </div>
-
-              <div className="space-y-1.5">
-                <label htmlFor="disc-meta-rating" className="block text-xs font-medium text-[var(--text-secondary)]">
-                  Metascore {lang === 'uz' ? 'min ball' : 'Min Metascore'}
-                </label>
-                <StyledSelect
-                  id="disc-meta-rating"
-                  value={filters.minMetascore ?? ''}
-                  onChange={(e) =>
-                    setFilters((prev) => ({
-                      ...prev,
-                      category: 'custom',
-                      minMetascore: e.target.value ? Number(e.target.value) : null,
-                      page: 1,
-                    }))
-                  }
-                  className="h-10 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] pl-3 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-                >
-                  <option value="">{t.discover.anyScore}</option>
-                  <option value="60">60+</option>
-                  <option value="70">70+</option>
-                  <option value="80">80+</option>
-                </StyledSelect>
-              </div>
-
-              <div className="space-y-1.5">
-                <label htmlFor="disc-boxoffice" className="block text-xs font-medium text-[var(--text-secondary)]">
-                  {lang === 'uz' ? 'Kassa daromadi' : 'Box Office Gross'}
-                </label>
-                <StyledSelect
-                  id="disc-boxoffice"
-                  value={filters.minBoxOffice ?? ''}
-                  onChange={(e) =>
-                    setFilters((prev) => ({
-                      ...prev,
-                      category: 'custom',
-                      minBoxOffice: e.target.value ? Number(e.target.value) : null,
-                      page: 1,
-                    }))
-                  }
-                  className="h-10 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] pl-3 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-                >
-                  <option value="">{lang === 'uz' ? 'Istalgan' : 'Any'}</option>
-                  <option value="100000000">$100M+</option>
-                  <option value="300000000">$300M+</option>
-                  <option value="500000000">$500M+</option>
-                  <option value="1000000000">$1B+</option>
-                </StyledSelect>
-              </div>
-
-              <div className="space-y-1.5">
-                <label htmlFor="disc-year-from" className="block text-xs font-medium text-[var(--text-secondary)]">
-                  {lang === 'uz' ? "Yil oralig'i" : 'Release Year Range'}
-                </label>
-                <div className="flex items-center gap-2">
-                  <input
-                    id="disc-year-from"
-                    type="number"
-                    min={1920}
-                    max={2027}
-                    placeholder="1990"
-                    value={filters.yearFrom ?? ''}
-                    onChange={(e) =>
-                      setFilters((prev) => ({
-                        ...prev,
-                        category: 'custom',
-                        yearFrom: e.target.value ? Number(e.target.value) : null,
-                        page: 1,
-                      }))
-                    }
-                    className="h-10 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-3 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-                  />
-                  <input
-                    type="number"
-                    min={1920}
-                    max={2027}
-                    placeholder="2026"
-                    aria-label="Year to"
-                    value={filters.yearTo ?? ''}
-                    onChange={(e) =>
-                      setFilters((prev) => ({
-                        ...prev,
-                        category: 'custom',
-                        yearTo: e.target.value ? Number(e.target.value) : null,
-                        page: 1,
-                      }))
-                    }
-                    className="h-10 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-3 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <label htmlFor="disc-sort" className="block text-xs font-medium text-[var(--text-secondary)]">
-                  {lang === 'uz' ? 'Saralash tartibi' : 'Sort By'}
-                </label>
-                <StyledSelect
-                  id="disc-sort"
-                  value={filters.sortBy ?? 'popularity.desc'}
-                  onChange={(e) =>
-                    setFilters((prev) => ({
-                      ...prev,
-                      category: 'custom',
-                      sortBy: e.target.value as DiscoverFilters['sortBy'],
-                      page: 1,
-                    }))
-                  }
-                  className="h-10 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] pl-3 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-                >
-                  <option value="popularity.desc">{t.discover.sortPopularity}</option>
-                  <option value="vote_average.desc">{t.discover.sortRating}</option>
-                  <option value="primary_release_date.desc">{t.discover.sortNewest}</option>
-                  <option value="revenue.desc">{t.discover.sortRevenue}</option>
-                </StyledSelect>
-              </div>
-
-              <div className="space-y-1.5 sm:col-span-2 lg:col-span-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-[var(--text-secondary)]">
-                    {t.discover.runtimeTarget}
-                  </span>
-                  {filters.runtimeTargetMinutes && (
-                    <span className="font-mono text-[11px] text-[var(--accent)] tabular-nums">
-                      {t.discover.runtimeWindow
-                        .replace('{target}', String(filters.runtimeTargetMinutes))
-                        .replace('{min}', String(Math.max(15, filters.runtimeTargetMinutes - 15)))
-                        .replace('{max}', String(filters.runtimeTargetMinutes + 15))}
+            <>
+              <div
+                aria-hidden="true"
+                onClick={() => setShowGenresDrawer(false)}
+                className="fixed inset-0 z-40 bg-black/55 backdrop-blur-xs sm:hidden"
+              />
+              <div
+                role="dialog"
+                aria-label={lang === 'uz' ? 'Janrlar' : 'Genres'}
+                className="cp-surface fixed inset-x-0 bottom-0 z-50 flex max-h-[82dvh] flex-col rounded-t-3xl border border-[var(--border-subtle)] shadow-2xl sm:static sm:inset-auto sm:z-auto sm:max-h-none sm:rounded-xl sm:shadow-sm"
+              >
+                <div
+                  aria-hidden="true"
+                  className="mx-auto my-2.5 h-1.5 w-10 shrink-0 rounded-full bg-[var(--border-strong)] sm:hidden"
+                />
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-4 pb-3 pt-1 sm:p-4 sm:pb-2.5">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold text-[var(--text-primary)]">
+                      {lang === 'uz' ? "Janrlar bo'yicha saralash" : 'Filter by genres'}
                     </span>
-                  )}
+                    <span className="font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
+                      {selectedGenreIds.length} {lang === 'uz' ? 'tanlandi' : 'selected'}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    {selectedGenreIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleClearGenres}
+                        className="min-h-[36px] text-xs text-[var(--accent)] hover:underline"
+                      >
+                        {lang === 'uz' ? 'Tozalash' : 'Clear all'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setShowGenresDrawer(false)}
+                      aria-label={t.common.close}
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-inset)] hover:text-[var(--text-primary)] sm:hidden"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
                 </div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setFilters((prev) => ({
-                        ...prev,
-                        runtimeTargetMinutes: null,
-                        page: 1,
-                      }))
-                    }
-                    className={`min-h-[34px] rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
-                      !filters.runtimeTargetMinutes
-                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                        : 'border-[var(--border-subtle)] bg-[var(--bg-inset)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                    }`}
-                  >
-                    {t.discover.runtimeAny}
-                  </button>
-                  {runtimeSteps.map((stepMin) => {
-                    const active = filters.runtimeTargetMinutes === stepMin;
+
+                <div className="flex flex-wrap gap-2 overflow-y-auto p-4 sm:gap-1.5 sm:pt-3">
+                  {filteredGenres.map((g) => {
+                    const isSel = selectedGenreIds.includes(g.id);
                     return (
                       <button
-                        key={stepMin}
+                        key={g.id}
+                        type="button"
+                        onClick={() => handleToggleGenre(g.id)}
+                        className={`inline-flex min-h-[44px] sm:min-h-[32px] items-center gap-1.5 rounded-lg px-3 py-1.5 sm:px-2.5 sm:py-1 text-xs font-medium transition-colors ${
+                          isSel
+                            ? 'cp-accent-btn font-semibold shadow-xs'
+                            : 'border border-[var(--border-subtle)] bg-[var(--bg-inset)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {isSel && <Check className="h-3 w-3 stroke-[3]" />}
+                        <span>{translateGenreName(g.name, lang)}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 sm:hidden">
+                  <button
+                    type="button"
+                    onClick={() => setShowGenresDrawer(false)}
+                    className="cp-accent-btn min-h-[44px] w-full rounded-xl text-xs font-semibold"
+                  >
+                    {t.search.doneBtn}
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
+
+          {/* Expandable Multi-Provider Rating & Range Filters / Mobile Bottom Sheet */}
+          {showFilters && (
+            <>
+              <div
+                aria-hidden="true"
+                onClick={() => setShowFilters(false)}
+                className="fixed inset-0 z-40 bg-black/55 backdrop-blur-xs sm:hidden"
+              />
+              <div
+                role="dialog"
+                aria-label={lang === 'uz' ? 'Filtrlar' : 'Filters'}
+                className="cp-surface fixed inset-x-0 bottom-0 z-50 flex max-h-[82dvh] flex-col rounded-t-3xl border border-[var(--border-subtle)] shadow-2xl sm:static sm:inset-auto sm:z-auto sm:max-h-none sm:rounded-xl sm:shadow-none"
+              >
+                <div
+                  aria-hidden="true"
+                  className="mx-auto my-2.5 h-1.5 w-10 shrink-0 rounded-full bg-[var(--border-strong)] sm:hidden"
+                />
+                <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 pb-3 pt-1 sm:hidden">
+                  <span className="text-sm font-semibold text-[var(--text-primary)]">
+                    {lang === 'uz' ? 'Filtrlar' : 'Filters'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowFilters(false)}
+                    aria-label={t.common.close}
+                    className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-inset)] hover:text-[var(--text-primary)]"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 overflow-y-auto p-4 sm:p-5 sm:grid-cols-2 lg:grid-cols-4">
+                  <div className="space-y-1.5">
+                    <label htmlFor="disc-imdb-rating" className="block text-xs font-medium text-[var(--text-secondary)]">
+                      IMDb {lang === 'uz' ? 'min ball' : 'Min Rating'}
+                    </label>
+                    <StyledSelect
+                      id="disc-imdb-rating"
+                      value={filters.minImdbRating ?? ''}
+                      onChange={(e) =>
+                        setFilters((prev) => ({
+                          ...prev,
+                          category: 'custom',
+                          minImdbRating: e.target.value ? Number(e.target.value) : null,
+                          page: 1,
+                        }))
+                      }
+                      className="h-11 sm:h-10 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] pl-3 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                    >
+                      <option value="">{t.discover.anyScore}</option>
+                      <option value="6.5">6.5+</option>
+                      <option value="7">7.0+</option>
+                      <option value="7.5">7.5+</option>
+                      <option value="8">8.0+</option>
+                      <option value="8.5">8.5+</option>
+                    </StyledSelect>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label htmlFor="disc-rt-rating" className="block text-xs font-medium text-[var(--text-secondary)]">
+                      Rotten Tomatoes {lang === 'uz' ? 'min foiz' : 'Min %'}
+                    </label>
+                    <StyledSelect
+                      id="disc-rt-rating"
+                      value={filters.minRtRating ?? ''}
+                      onChange={(e) =>
+                        setFilters((prev) => ({
+                          ...prev,
+                          category: 'custom',
+                          minRtRating: e.target.value ? Number(e.target.value) : null,
+                          page: 1,
+                        }))
+                      }
+                      className="h-11 sm:h-10 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] pl-3 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                    >
+                      <option value="">{t.discover.anyScore}</option>
+                      <option value="60">60%+</option>
+                      <option value="70">70%+</option>
+                      <option value="80">80%+</option>
+                      <option value="90">90%+</option>
+                    </StyledSelect>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label htmlFor="disc-meta-rating" className="block text-xs font-medium text-[var(--text-secondary)]">
+                      Metascore {lang === 'uz' ? 'min ball' : 'Min Metascore'}
+                    </label>
+                    <StyledSelect
+                      id="disc-meta-rating"
+                      value={filters.minMetascore ?? ''}
+                      onChange={(e) =>
+                        setFilters((prev) => ({
+                          ...prev,
+                          category: 'custom',
+                          minMetascore: e.target.value ? Number(e.target.value) : null,
+                          page: 1,
+                        }))
+                      }
+                      className="h-11 sm:h-10 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] pl-3 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                    >
+                      <option value="">{t.discover.anyScore}</option>
+                      <option value="60">60+</option>
+                      <option value="70">70+</option>
+                      <option value="80">80+</option>
+                    </StyledSelect>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label htmlFor="disc-boxoffice" className="block text-xs font-medium text-[var(--text-secondary)]">
+                      {lang === 'uz' ? 'Kassa daromadi' : 'Box Office Gross'}
+                    </label>
+                    <StyledSelect
+                      id="disc-boxoffice"
+                      value={filters.minBoxOffice ?? ''}
+                      onChange={(e) =>
+                        setFilters((prev) => ({
+                          ...prev,
+                          category: 'custom',
+                          minBoxOffice: e.target.value ? Number(e.target.value) : null,
+                          page: 1,
+                        }))
+                      }
+                      className="h-11 sm:h-10 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] pl-3 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                    >
+                      <option value="">{lang === 'uz' ? 'Istalgan' : 'Any'}</option>
+                      <option value="100000000">$100M+</option>
+                      <option value="300000000">$300M+</option>
+                      <option value="500000000">$500M+</option>
+                      <option value="1000000000">$1B+</option>
+                    </StyledSelect>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label htmlFor="disc-year-from" className="block text-xs font-medium text-[var(--text-secondary)]">
+                      {lang === 'uz' ? "Yil oralig'i" : 'Release Year Range'}
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        id="disc-year-from"
+                        type="number"
+                        min={1920}
+                        max={2027}
+                        placeholder="1990"
+                        value={filters.yearFrom ?? ''}
+                        onChange={(e) =>
+                          setFilters((prev) => ({
+                            ...prev,
+                            category: 'custom',
+                            yearFrom: e.target.value ? Number(e.target.value) : null,
+                            page: 1,
+                          }))
+                        }
+                        className="h-11 sm:h-10 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-3 text-xs font-mono tabular-nums text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                      />
+                      <input
+                        type="number"
+                        min={1920}
+                        max={2027}
+                        placeholder="2026"
+                        aria-label={t.search.yearToAria}
+                        value={filters.yearTo ?? ''}
+                        onChange={(e) =>
+                          setFilters((prev) => ({
+                            ...prev,
+                            category: 'custom',
+                            yearTo: e.target.value ? Number(e.target.value) : null,
+                            page: 1,
+                          }))
+                        }
+                        className="h-11 sm:h-10 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-3 text-xs font-mono tabular-nums text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label htmlFor="disc-sort" className="block text-xs font-medium text-[var(--text-secondary)]">
+                      {lang === 'uz' ? 'Saralash tartibi' : 'Sort By'}
+                    </label>
+                    <StyledSelect
+                      id="disc-sort"
+                      value={filters.sortBy ?? 'popularity.desc'}
+                      onChange={(e) =>
+                        setFilters((prev) => ({
+                          ...prev,
+                          category: 'custom',
+                          sortBy: e.target.value as DiscoverFilters['sortBy'],
+                          page: 1,
+                        }))
+                      }
+                      className="h-11 sm:h-10 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] pl-3 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                    >
+                      <option value="popularity.desc">{t.discover.sortPopularity}</option>
+                      <option value="vote_average.desc">{t.discover.sortRating}</option>
+                      <option value="primary_release_date.desc">{t.discover.sortNewest}</option>
+                      <option value="revenue.desc">{t.discover.sortRevenue}</option>
+                    </StyledSelect>
+                  </div>
+
+                  <div className="space-y-1.5 sm:col-span-2 lg:col-span-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-medium text-[var(--text-secondary)]">
+                        {t.discover.runtimeTarget}
+                      </span>
+                      {filters.runtimeTargetMinutes && (
+                        <span className="font-mono text-[11px] text-[var(--accent)] tabular-nums">
+                          {t.discover.runtimeWindow
+                            .replace('{target}', String(filters.runtimeTargetMinutes))
+                            .replace('{min}', String(Math.max(15, filters.runtimeTargetMinutes - 15)))
+                            .replace('{max}', String(filters.runtimeTargetMinutes + 15))}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
                         type="button"
                         onClick={() =>
                           setFilters((prev) => ({
                             ...prev,
-                            runtimeTargetMinutes: active ? null : stepMin,
+                            runtimeTargetMinutes: null,
                             page: 1,
                           }))
                         }
-                        className={`min-h-[34px] rounded-lg border px-2.5 py-1 font-mono text-xs font-medium tabular-nums transition-colors whitespace-nowrap ${
+                        className={`min-h-[44px] sm:min-h-[34px] rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                          !filters.runtimeTargetMinutes
+                            ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                            : 'border-[var(--border-subtle)] bg-[var(--bg-inset)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {t.discover.runtimeAny}
+                      </button>
+                      {runtimeSteps.map((stepMin) => {
+                        const active = filters.runtimeTargetMinutes === stepMin;
+                        return (
+                          <button
+                            key={stepMin}
+                            type="button"
+                            onClick={() =>
+                              setFilters((prev) => ({
+                                ...prev,
+                                runtimeTargetMinutes: active ? null : stepMin,
+                                page: 1,
+                              }))
+                            }
+                            className={`min-h-[44px] sm:min-h-[34px] rounded-lg border px-2.5 py-1 font-mono text-xs font-medium tabular-nums transition-colors whitespace-nowrap ${
+                              active
+                                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                                : 'border-[var(--border-subtle)] bg-[var(--bg-inset)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                            }`}
+                          >
+                            {stepMin}m
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="flex items-end sm:col-span-2 lg:col-span-4">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setFilters({
+                          category: 'trending',
+                          mediaType: 'all',
+                          genreId: null,
+                          genreIds: [],
+                          minRating: null,
+                          minImdbRating: null,
+                          minRtRating: null,
+                          minMetascore: null,
+                          minBoxOffice: null,
+                          yearFrom: null,
+                          yearTo: null,
+                          maxRuntime: null,
+                          runtimeTargetMinutes: null,
+                          language: null,
+                          sortBy: 'popularity.desc',
+                          page: 1,
+                        })
+                      }
+                      className="h-11 sm:h-10 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-3 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent)]"
+                    >
+                      {t.profile.weightsReset}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 sm:hidden">
+                  <button
+                    type="button"
+                    onClick={() => setShowFilters(false)}
+                    className="cp-accent-btn min-h-[44px] w-full rounded-xl text-xs font-semibold"
+                  >
+                    {t.search.doneBtn}
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
+
+          {/* Box Office Research Mode Controls */}
+          {isBoxOfficeMode && (
+            <div className="cp-surface space-y-3 rounded-xl p-3.5 sm:p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div
+                  role="tablist"
+                  aria-label={t.search.boxOfficeModeAria}
+                  className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-1"
+                >
+                  {BOX_OFFICE_MODES.map((mode) => {
+                    const active = boMode === mode;
+                    return (
+                      <button
+                        key={mode}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => setBoMode(mode)}
+                        className={`min-h-[38px] sm:min-h-[32px] rounded-lg px-2.5 py-1 text-xs font-semibold transition-all whitespace-nowrap ${
+                          active
+                            ? 'cp-accent-btn shadow-xs'
+                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {t.search.boxOfficeModes[mode]}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div
+                  role="tablist"
+                  aria-label={t.search.boxOfficeDecadeAria}
+                  className="inline-flex flex-wrap items-center gap-1"
+                >
+                  {BOX_OFFICE_DECADES.map((dec) => {
+                    const active = boDecade === dec;
+                    return (
+                      <button
+                        key={dec}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => setBoDecade(dec)}
+                        className={`min-h-[36px] sm:min-h-[30px] rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
                           active
                             ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
                             : 'border-[var(--border-subtle)] bg-[var(--bg-inset)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                         }`}
                       >
-                        {stepMin}m
+                        {t.search.boxOfficeDecades[dec]}
                       </button>
                     );
                   })}
                 </div>
               </div>
 
-              <div className="flex items-end sm:col-span-2 lg:col-span-4">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setFilters({
-                      category: 'trending',
-                      mediaType: 'all',
-                      genreId: null,
-                      genreIds: [],
-                      minRating: null,
-                      minImdbRating: null,
-                      minRtRating: null,
-                      minMetascore: null,
-                      minBoxOffice: null,
-                      yearFrom: null,
-                      yearTo: null,
-                      maxRuntime: null,
-                      runtimeTargetMinutes: null,
-                      language: null,
-                      sortBy: 'popularity.desc',
-                      page: 1,
-                    })
-                  }
-                  className="h-10 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-3 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent)]"
-                >
-                  {t.profile.weightsReset}
-                </button>
-              </div>
+              {boMethodologyNote && (
+                <div className="flex items-start gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)]/60 px-3 py-2 text-xs text-[var(--text-secondary)]">
+                  <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                  <span>{boMethodologyNote}</span>
+                </div>
+              )}
             </div>
           )}
 
-          {discoverLoading ? (
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {Array.from({ length: 6 }).map((_, i) => (
-                <div key={i} className="cp-surface flex items-start gap-3.5 rounded-xl p-3.5">
-                  <div className="aspect-[2/3] w-20 shrink-0 rounded-lg bg-[var(--bg-inset)] animate-pulse" />
-                  <div className="flex-1 space-y-2.5 pt-1">
-                    <div className="h-4 w-3/4 rounded bg-[var(--bg-inset)] animate-pulse" />
-                    <div className="h-3 w-1/2 rounded bg-[var(--bg-inset)] animate-pulse" />
-                    <div className="h-8 w-full rounded-lg bg-[var(--bg-inset)] animate-pulse" />
+          {isDiscoverInitialLoading ? (
+            CHART_KEYS.includes(filters.category) ? (
+              <div className="space-y-3">
+                {Array.from({ length: 6 }).map((_, i) => (
+                  <div
+                    key={i}
+                    className="cp-surface flex flex-col gap-3 rounded-xl p-3.5 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div className="flex min-w-0 flex-1 items-start gap-3 sm:items-center">
+                      <div className="h-8 w-8 sm:h-9 sm:w-9 shrink-0 rounded-lg bg-[var(--bg-inset)] animate-pulse" />
+                      <div className="h-16 w-12 sm:h-20 sm:w-14 shrink-0 rounded-lg bg-[var(--bg-inset)] animate-pulse" />
+                      <div className="min-w-0 flex-1 space-y-2">
+                        <div className="h-4 w-2/3 max-w-xs rounded bg-[var(--bg-inset)] animate-pulse" />
+                        <div className="h-3 w-1/2 max-w-[200px] rounded bg-[var(--bg-inset)] animate-pulse" />
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-end gap-2 shrink-0">
+                      <div className="h-8 w-16 rounded-lg bg-[var(--bg-inset)] animate-pulse" />
+                      <div className="h-8 w-16 rounded-lg bg-[var(--bg-inset)] animate-pulse" />
+                      <div className="h-8 w-8 rounded-lg bg-[var(--bg-inset)] animate-pulse" />
+                    </div>
                   </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                {Array.from({ length: 6 }).map((_, i) => (
+                  <div key={i} className="cp-surface flex items-start gap-3.5 rounded-xl p-3.5">
+                    <div className="aspect-[2/3] w-20 shrink-0 rounded-lg bg-[var(--bg-inset)] animate-pulse" />
+                    <div className="flex-1 space-y-2.5 pt-1">
+                      <div className="h-4 w-3/4 rounded bg-[var(--bg-inset)] animate-pulse" />
+                      <div className="h-3 w-1/2 rounded bg-[var(--bg-inset)] animate-pulse" />
+                      <div className="h-8 w-full rounded-lg bg-[var(--bg-inset)] animate-pulse" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )
           ) : discoverMovies.length === 0 ? (
             <div className="cp-surface rounded-2xl p-8 text-center">
               <p className="text-sm text-[var(--text-secondary)]">{t.discover.empty}</p>
@@ -1188,8 +1627,9 @@ export function SearchView({
                     <MovieChartRow
                       key={movie.id}
                       movie={movie}
-                      rank={(filters.page ? (filters.page - 1) * 20 : 0) + idx + 1}
+                      rank={movie.chartRank ?? idx + 1}
                       chartCategory={filters.category}
+                      boxOfficeMode={boMode}
                       lang={lang}
                       lists={lists}
                       userState={movieUserStates[movie.id] ?? null}
@@ -1235,18 +1675,13 @@ export function SearchView({
                 </div>
               )}
 
-              {(filters.page ?? 1) < discoverTotalPages && (
+              {discoverHasNextPage && (
                 <div className="flex justify-center">
                   <button
                     type="button"
                     disabled={discoverLoadingMore}
-                    onClick={() =>
-                      setFilters((prev) => ({
-                        ...prev,
-                        page: (prev.page ?? 1) + 1,
-                      }))
-                    }
-                    className="cp-surface inline-flex min-h-[42px] items-center gap-2 rounded-xl px-6 py-2 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--accent)] disabled:opacity-50"
+                    onClick={() => void fetchNextDiscoverPage()}
+                    className="cp-surface inline-flex min-h-[44px] items-center gap-2 rounded-xl px-6 py-2 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--accent)] disabled:opacity-50"
                   >
                     {discoverLoadingMore && <Loader2 className="h-4 w-4 animate-spin text-[var(--accent)]" />}
                     <span>{t.search.loadMore}</span>

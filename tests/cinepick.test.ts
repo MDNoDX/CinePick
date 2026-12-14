@@ -1,16 +1,25 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { CircuitBreaker } from '../server/lib/circuitBreaker.ts';
 import { TtlCache } from '../server/lib/cache.ts';
 import { maskSecret, sanitizeErrorMessage } from '../server/lib/http.ts';
 import { fetchOmdbSupplemental } from '../server/providers/omdb.ts';
 import { fetchRottenTomatoesRatings } from '../server/providers/rottenTomatoes.ts';
 import {
+  getEnrichmentCacheKey,
   parseBoxOfficeMojoHtml,
   parseBoxOfficeMojoTitleFinancials,
   parseRottenTomatoesScorecardHtml,
   parseRottenTomatoesSearchHtml,
 } from '../server/providers/charts.ts';
-import { parseWikipediaInfoboxFinancials } from '../server/providers/financials.ts';
+import {
+  adjustUsDomesticForInflation,
+  buildMovieBoxOfficeBreakdown,
+  computeGrossToBudgetMultiple,
+  CPI_REFERENCE_YEAR,
+  parseWikipediaInfoboxFinancials,
+} from '../server/providers/financials.ts';
+import { mergeCachedRatingsSafe } from '../src/db/repository.ts';
 import {
   extractImdbIdFromMetacriticImage,
   parseMetacriticFinderItems,
@@ -43,6 +52,13 @@ import {
   DEFAULT_WEIGHTS,
   mergeWithDefaults,
 } from '../src/lib/storage/persistence.ts';
+import {
+  clearOutbox,
+  enqueueOutboxMutation,
+  loadOutbox,
+  replaySyncOutbox,
+  type OutboxStorageLike,
+} from '../src/lib/storage/syncOutbox.ts';
 import {
   createDuelSession,
   estimateRemainingDuelPicks,
@@ -923,4 +939,251 @@ test('parseWikipediaInfoboxFinancials extracts USD budgets cleanly across ranges
   assert.equal(translateSentiment('Universal Acclaim', 'uz'), "Umumiy e'tirof");
   assert.equal(translateSentiment('Generally Favorable', 'uz'), 'Ijobiy baholar ustun');
 });
+
+test('CircuitBreaker opens on failure threshold, blocks during cooldown, probes half-open, and resets', () => {
+  const breaker = new CircuitBreaker('test_provider', { failureThreshold: 3, cooldownMs: 1000 });
+  const t0 = 10_000;
+
+  assert.equal(breaker.canAttempt(t0), true);
+  breaker.recordFailure(new Error('timeout 1'), t0);
+  assert.equal(breaker.canAttempt(t0 + 1), true);
+  breaker.recordFailure(new Error('timeout 2'), t0 + 2);
+  assert.equal(breaker.canAttempt(t0 + 3), true);
+
+  breaker.recordFailure(new Error('timeout 3'), t0 + 4);
+  assert.equal(breaker.snapshot(t0 + 5).open, true);
+  assert.equal(breaker.canAttempt(t0 + 500), false);
+
+  // Cooldown expired -> transitions to half-open
+  assert.equal(breaker.canAttempt(t0 + 1005), true);
+  breaker.recordSuccess();
+  const snap = breaker.snapshot(t0 + 1006);
+  assert.equal(snap.open, false);
+  assert.equal(snap.failures, 0);
+  assert.equal(snap.lastError, null);
+});
+
+test('syncOutbox deduplicates settings patches, drops orphaned list ops on delete-list, and retains failed tail on replay', async () => {
+  const mem = new Map<string, string>();
+  const mockStorage: OutboxStorageLike = {
+    getItem: (k) => mem.get(k) ?? null,
+    setItem: (k, v) => {
+      mem.set(k, v);
+    },
+    removeItem: (k) => {
+      mem.delete(k);
+    },
+  };
+
+  clearOutbox(mockStorage);
+  enqueueOutboxMutation('settings', 'prefs', { language: 'en', theme: 'dark' }, mockStorage);
+  enqueueOutboxMutation('settings', 'prefs', { language: 'uz' }, mockStorage);
+  enqueueOutboxMutation('upsert-list', 'list-42', { id: 'list-42', name: 'Watch' }, mockStorage);
+  enqueueOutboxMutation('remove-list-item', 'list-42:tt1375666', { listId: 'list-42', movieId: 'tt1375666' }, mockStorage);
+  enqueueOutboxMutation('delete-list', 'list-42', { listId: 'list-42' }, mockStorage);
+  enqueueOutboxMutation('movie-state', 'tt0816692', { movieId: 'tt0816692', personalRating: 9.2 }, mockStorage);
+
+  const queued = loadOutbox(mockStorage);
+  assert.equal(queued.length, 3);
+  assert.equal(queued[0].kind, 'settings');
+  assert.deepEqual(queued[0].payload, { language: 'uz', theme: 'dark' });
+  assert.equal(queued[1].kind, 'delete-list');
+  assert.equal(queued[2].kind, 'movie-state');
+
+  const executedKinds: string[] = [];
+  const res = await replaySyncOutbox(
+    {
+      settings: async () => {
+        executedKinds.push('settings');
+      },
+      'delete-list': async () => {
+        executedKinds.push('delete-list');
+        throw new Error('Network dropped');
+      },
+      'movie-state': async () => {
+        executedKinds.push('movie-state');
+      },
+      'upsert-list': async () => {},
+      'remove-list-item': async () => {},
+      'duel-session': async () => {},
+      'duel-taste': async () => {},
+    },
+    mockStorage
+  );
+
+  assert.equal(res.syncedCount, 1);
+  assert.equal(res.remainingCount, 2);
+  assert.deepEqual(executedKinds, ['settings', 'delete-list']);
+
+  const remaining = loadOutbox(mockStorage);
+  assert.equal(remaining.length, 2);
+  assert.equal(remaining[0].kind, 'delete-list');
+  assert.equal(remaining[0].attempts, 1);
+  assert.equal(remaining[1].kind, 'movie-state');
+  assert.equal(remaining[1].attempts, 0);
+});
+
+test('getEnrichmentCacheKey normalizes IMDb ID vs fallback movie ID and discoverMovies supports fast mode', async () => {
+  assert.equal(getEnrichmentCacheKey({ id: 'curated-1', imdbId: 'TT1375666' }), 'imdb:tt1375666');
+  assert.equal(getEnrichmentCacheKey({ id: 'curated-42' }), 'id:curated-42');
+
+  const fastRes = await discoverMovies({ category: 'trending', mediaType: 'movie', page: 1 }, 'en', { fast: true });
+  assert.ok(fastRes.results.length > 0);
+});
+
+test('adjustUsDomesticForInflation, computeGrossToBudgetMultiple, and buildMovieBoxOfficeBreakdown compute scoped financial metrics', () => {
+  const inflation = adjustUsDomesticForInflation(100_000_000, 1994, 'en');
+  assert.ok(inflation);
+  assert.equal(inflation.marketScope, 'US Domestic');
+  assert.equal(inflation.referenceYear, CPI_REFERENCE_YEAR);
+  assert.equal(inflation.indexSource, 'US BLS CPI-U Annual Average');
+  // 1994 CPI-U = 148.2, 2025 = 321.5 -> ~216.94M
+  assert.ok(inflation.adjustedAmount > 210_000_000 && inflation.adjustedAmount < 225_000_000);
+  assert.match(inflation.note, /US Domestic/i);
+
+  assert.equal(adjustUsDomesticForInflation(100_000_000, null, 'en'), null);
+  assert.equal(adjustUsDomesticForInflation(0, 1994, 'en'), null);
+
+  assert.equal(computeGrossToBudgetMultiple(836_800_000, 160_000_000), 5.23);
+  assert.equal(computeGrossToBudgetMultiple(836_800_000, null), null);
+  assert.equal(computeGrossToBudgetMultiple(836_800_000, 500), null);
+
+  const breakdown = buildMovieBoxOfficeBreakdown(
+    {
+      worldwideAmount: 836_836_967,
+      domesticAmount: 292_576_195,
+      openingWeekendAmount: 62_785_337,
+      budgetAmount: 160_000_000,
+      releaseYear: 2010,
+      sources: { worldwide: 'Box Office Mojo' },
+    },
+    'uz'
+  );
+  assert.equal(breakdown.internationalAmount, 836_836_967 - 292_576_195);
+  assert.equal(breakdown.grossToBudgetMultiple, 5.23);
+  assert.equal(breakdown.budgetUndisclosed, false);
+  assert.ok(breakdown.inflationAdjustedDomestic);
+  assert.match(breakdown.inflationAdjustedDomestic.note, /AQSh/i);
+
+  const missingDomestic = buildMovieBoxOfficeBreakdown(
+    {
+      worldwideAmount: 500_000_000,
+      budgetUndisclosed: true,
+      releaseYear: 2022,
+    },
+    'en'
+  );
+  assert.equal(missingDomestic.inflationAdjustedDomestic, null);
+  assert.equal(missingDomestic.budgetUndisclosed, true);
+  assert.match(missingDomestic.inflationUnavailableReason || '', /US Domestic/i);
+});
+
+test('parseBoxOfficeMojoTitleFinancials parses domestic, international, worldwide, opening, and budget cleanly', () => {
+  const html = `
+    <div class="mojo-hero-budget-value">$160,000,000</div>
+    <div>Domestic (35%) <span class="money">$292,576,195</span></div>
+    <div>International (65%) <span class="money">$544,260,772</span></div>
+    <div>Domestic Opening <span class="money">$62,785,337</span></div>
+    <div class="mojo-hero-total-primary"><span class="money">$836,836,967</span></div>
+  `;
+  const parsed = parseBoxOfficeMojoTitleFinancials(html);
+  assert.equal(parsed.budgetAmount, 160_000_000);
+  assert.equal(parsed.domesticAmount, 292_576_195);
+  assert.equal(parsed.internationalAmount, 544_260_772);
+  assert.equal(parsed.openingWeekendAmount, 62_785_337);
+  assert.equal(parsed.worldwideAmount, 836_836_967);
+  assert.equal(parsed.budgetUndisclosed, false);
+});
+
+test('mergeCachedRatingsSafe never overwrites richer or available ratings with unavailable incoming rows', () => {
+  const existing = [
+    {
+      provider: 'IMDb',
+      providerId: 'imdb_omdb' as const,
+      value: 8.8,
+      displayValue: '8.8/10',
+      scale: '10',
+      voteCount: 2500000,
+      sourceUrl: 'https://www.imdb.com/title/tt1375666/',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+      isAvailable: true,
+      breakdown: { reviewCount: 100 },
+    },
+  ];
+  const incoming = [
+    {
+      provider: 'IMDb',
+      providerId: 'imdb_omdb' as const,
+      value: null,
+      displayValue: 'N/A',
+      scale: '10',
+      voteCount: null,
+      sourceUrl: null,
+      updatedAt: '2026-12-10T00:00:00.000Z',
+      isAvailable: false,
+    },
+    {
+      provider: 'Metacritic',
+      providerId: 'metacritic_omdb' as const,
+      value: 74,
+      displayValue: '74/100',
+      scale: '100',
+      voteCount: 42,
+      sourceUrl: null,
+      updatedAt: '2026-12-10T00:00:00.000Z',
+      isAvailable: true,
+    },
+  ];
+  const merged = mergeCachedRatingsSafe(existing, incoming);
+  const imdb = merged.find((r) => r.providerId === 'imdb_omdb');
+  const mc = merged.find((r) => r.providerId === 'metacritic_omdb');
+  assert.equal(imdb?.value, 8.8);
+  assert.equal(imdb?.breakdown?.reviewCount, 100);
+  assert.equal(mc?.value, 74);
+});
+
+test('getHomeRecommendations honors negative signals, excludes shown IDs strictly when requested, and caps to limit', async () => {
+  const pool = await getStarterRecommendationPool();
+  const excludedIds = pool.slice(0, 6).map((m) => m.id);
+  const dislikedMovie = pool[6];
+
+  const recs = await getHomeRecommendations({
+    userStates: dislikedMovie
+      ? [
+          {
+            movieId: dislikedMovie.id,
+            watchStatus: 'none',
+            personalRating: 3.0,
+            liked: false,
+            disliked: true,
+            notes: '',
+            movieSnapshot: dislikedMovie,
+            watchedAt: null,
+            updatedAt: new Date().toISOString(),
+          },
+        ]
+      : [],
+    duelTasteEvents: [],
+    preferences: {
+      ...DEFAULT_PREFERENCES,
+      favoriteGenres: ['Sci-Fi', 'Thriller'],
+      dislikedGenres: ['Horror'],
+    },
+    listMovieIds: [],
+    lang: 'en',
+    excludeShownIds: excludedIds,
+    refreshNonce: 1,
+    limit: 6,
+    strictExcludeShown: true,
+  });
+
+  assert.ok(recs.length > 0 && recs.length <= 6);
+  for (const item of recs) {
+    assert.ok(!excludedIds.includes(item.movie.id), `Should not repeat ${item.movie.id}`);
+    if (dislikedMovie) {
+      assert.notEqual(item.movie.id, dislikedMovie.id);
+    }
+  }
+});
+
 

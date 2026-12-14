@@ -1,9 +1,13 @@
 import type {
   AiChatMessage,
   AiMemoryViewingItem,
+  AiParsedQueryResult,
   AiRankedListContext,
   AiRecommendationResult,
   AssistantMessage,
+  BoxOfficeDecadeFilter,
+  BoxOfficeResearchMode,
+  BoxOfficeResearchResponse,
   DiscoverFilters,
   DiscoverMediaType,
   DuelHistoryRecord,
@@ -11,12 +15,14 @@ import type {
   Genre,
   HomeRecommendationItem,
   Movie,
+  MovieBatchEnrichmentPatch,
   MovieList,
   MovieSummary,
   MovieUserState,
   PersonProfileDetail,
   RuntimeBoundsInfo,
   ScoringWeights,
+  SharedRankingSnapshot,
   SystemHealthResponse,
   ThemeMode,
   UserPreferences,
@@ -97,7 +103,8 @@ export async function enrichMovieApi(
 export async function discoverMoviesApi(
   filters: DiscoverFilters,
   signal?: AbortSignal,
-  lang: 'en' | 'uz' = 'en'
+  lang: 'en' | 'uz' = 'en',
+  options?: { fast?: boolean }
 ): Promise<{
   results: MovieSummary[];
   totalPages: number;
@@ -107,6 +114,7 @@ export async function discoverMoviesApi(
   const params = new URLSearchParams();
   params.set('category', filters.category);
   params.set('lang', lang);
+  if (options?.fast) params.set('fast', '1');
   if (filters.mediaType && filters.mediaType !== 'all') params.set('mediaType', filters.mediaType);
   if (filters.genreIds && filters.genreIds.length > 0) {
     params.set('genreIds', filters.genreIds.join(','));
@@ -131,6 +139,86 @@ export async function discoverMoviesApi(
 
   const res = await fetch(`/api/movies/discover?${params.toString()}`, { signal });
   return handleResponse(res);
+}
+
+export async function fetchBoxOfficeResearchApi(
+  options: {
+    mode?: BoxOfficeResearchMode;
+    decade?: BoxOfficeDecadeFilter;
+    mediaType?: DiscoverMediaType;
+    page?: number;
+    fast?: boolean;
+  },
+  signal?: AbortSignal,
+  lang: 'en' | 'uz' = 'en'
+): Promise<BoxOfficeResearchResponse> {
+  const params = new URLSearchParams();
+  params.set('mode', options.mode || 'worldwide');
+  params.set('decade', options.decade || 'all');
+  params.set('lang', lang);
+  if (options.mediaType && options.mediaType !== 'all') params.set('mediaType', options.mediaType);
+  if (options.page) params.set('page', String(options.page));
+  if (options.fast) params.set('fast', '1');
+  const res = await fetch(`/api/movies/box-office?${params.toString()}`, { signal });
+  return handleResponse<BoxOfficeResearchResponse>(res);
+}
+
+export async function enrichMoviesBatchApi(
+  items: Array<{
+    id: string;
+    imdbId?: string | null;
+    title: string;
+    releaseYear?: number | null;
+    mediaType?: MovieSummary['mediaType'];
+  }>,
+  signal?: AbortSignal
+): Promise<Record<string, MovieBatchEnrichmentPatch>> {
+  if (items.length === 0) return {};
+  const res = await fetch('/api/movies/enrich-batch', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ items: items.slice(0, 24) }),
+    signal,
+  });
+  const data = await handleResponse<{ patches: Record<string, MovieBatchEnrichmentPatch> }>(res);
+  return data.patches || {};
+}
+
+export async function parseNaturalSearchQueryApi(
+  query: string,
+  lang: 'en' | 'uz' = 'en'
+): Promise<AiParsedQueryResult> {
+  const res = await fetch('/api/ai/parse-query', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ query, lang }),
+  });
+  return handleResponse<AiParsedQueryResult>(res);
+}
+
+export async function createSharedRankingApi(payload: {
+  title: string;
+  creatorName?: string;
+  winnerId?: string | null;
+  items: MovieSummary[];
+  ratingsMap: Record<string, number>;
+}): Promise<{ slug: string; snapshot: SharedRankingSnapshot }> {
+  const authHeaders = await getAuthHeaders().catch(() => ({}));
+  const res = await fetch('/api/share', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...authHeaders,
+    },
+    body: JSON.stringify(payload),
+  });
+  return handleResponse<{ slug: string; snapshot: SharedRankingSnapshot }>(res);
+}
+
+export async function fetchSharedRankingApi(slug: string): Promise<SharedRankingSnapshot> {
+  const res = await fetch(`/api/share/${encodeURIComponent(slug)}`);
+  const data = await handleResponse<{ snapshot: SharedRankingSnapshot }>(res);
+  return data.snapshot;
 }
 
 export async function fetchGenresApi(): Promise<Genre[]> {
@@ -182,6 +270,8 @@ export async function fetchHomeRecommendationsApi(payload: {
   userStates: MovieUserState[];
   excludeShownIds?: string[];
   refreshNonce?: number;
+  limit?: number;
+  strictExcludeShown?: boolean;
 }): Promise<HomeRecommendationItem[]> {
   const authHeaders = await getAuthHeaders().catch(() => ({}));
   const res = await fetch('/api/home/recommendations', {

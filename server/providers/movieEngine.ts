@@ -1,10 +1,14 @@
 import type {
+  BoxOfficeDecadeFilter,
+  BoxOfficeResearchMode,
+  BoxOfficeResearchResponse,
   DiscoverFilters,
   DiscoverMediaType,
   DuelTasteEvent,
   Genre,
   HomeRecommendationItem,
   Movie,
+  MovieBatchEnrichmentPatch,
   MovieSummary,
   MovieUserState,
   PersonProfileDetail,
@@ -12,7 +16,15 @@ import type {
   RuntimeBoundsInfo,
   UserPreferences,
 } from '../../src/types/movie.ts';
-import { getLocalizedMovieFromDb, saveLocalizedMovieToDb } from '../../src/db/repository.ts';
+import {
+  type EnrichmentCacheEntryInput,
+  getEnrichmentCacheBatch,
+  getLocalizedMovieFromDb,
+  getPersonProfileCache,
+  saveEnrichmentCacheBatch,
+  saveLocalizedMovieToDb,
+  savePersonProfileCache,
+} from '../../src/db/repository.ts';
 import { type AssistantMovieDossier, localizeMovieText } from '../ai/gemini.ts';
 import { movieCache } from '../lib/cache.ts';
 import {
@@ -23,9 +35,13 @@ import {
   searchMoviesWithGoogle,
 } from './googleSearchMovies.ts';
 import {
+  applyEnrichmentCacheFromDb,
   applySyncSummaryHydration,
+  getBoxOfficeMojoResearch,
   getBoxOfficeMojoTop100,
   getCachedChartSummary,
+  getCachedRtRatingsByTitle,
+  getEnrichmentCacheKey,
   getImdbTop100Chart,
   getRottenTomatoesTopChart,
   hydrateMovieSummaries,
@@ -33,13 +49,18 @@ import {
   lookupRottenTomatoesRatingsByTitle,
   warmMovieSummariesInBackground,
 } from './charts.ts';
-import { lookupSingleWikipediaFinancials } from './financials.ts';
+import {
+  buildMovieBoxOfficeBreakdown,
+  CPI_REFERENCE_YEAR,
+  lookupSingleWikipediaFinancials,
+} from './financials.ts';
 import {
   getCachedMetacriticChartSummary,
+  getCachedMetacriticLookup,
   getMetascoreTop100Chart,
   lookupMetacriticByTitle,
 } from './metacritic.ts';
-import { lookupCinemetaMetadata, lookupImdbRating } from './imdbRatings.ts';
+import { lookupCinemetaMetadata, lookupImdbRating, lookupImdbRatingSync } from './imdbRatings.ts';
 import {
   expandCuratedFallbackPool,
   fastSuggestMovies,
@@ -50,6 +71,7 @@ import {
 import { fetchOmdbSupplemental, getOmdbHealth } from './omdb.ts';
 import { fetchRottenTomatoesRatings, getRottenTomatoesHealth } from './rottenTomatoes.ts';
 import {
+  discoverTmdbByTraits,
   discoverTmdbMovies,
   getTmdbGenreList,
   getTmdbHealth,
@@ -57,6 +79,7 @@ import {
   getTmdbPersonMovies,
   getTmdbPersonProfile,
   getTmdbRuntimeBounds,
+  getTmdbSimilarRecommendedSeeds,
   getTmdbTvDetails,
   isTmdbConfigured,
   searchTmdbMovies,
@@ -892,6 +915,24 @@ export async function getMovieById(
   baseMovie.budgetInfo = budgetInfo;
   baseMovie.budgetAmount = budget;
   baseMovie.boxOfficeAmount = revenue;
+  baseMovie.boxOfficeBreakdown = buildMovieBoxOfficeBreakdown(
+    {
+      worldwideAmount: revenue,
+      domesticAmount: bomFin?.domesticAmount ?? null,
+      internationalAmount: bomFin?.internationalAmount ?? null,
+      openingWeekendAmount: bomFin?.openingWeekendAmount ?? null,
+      budgetAmount: budget,
+      budgetUndisclosed: !budget && Boolean(bomFin?.budgetUndisclosed),
+      releaseYear: baseMovie.releaseYear,
+      sources: {
+        worldwide: revenueInfo?.source ?? (bomFin?.worldwideAmount ? 'Box Office Mojo' : null),
+        domestic: bomFin?.domesticAmount ? 'Box Office Mojo' : null,
+        opening: bomFin?.openingWeekendAmount ? 'Box Office Mojo' : null,
+        budget: budgetInfo?.source ?? null,
+      },
+    },
+    lang
+  );
   if (mcLookup.sentiment) baseMovie.reviewSentiment = mcLookup.sentiment;
 
   const hasImdbScore = combinedRatings.some((r) => r.providerId === 'imdb_omdb' && r.isAvailable);
@@ -1134,42 +1175,53 @@ function filterFallbackPool(items: MovieSummary[], filters: DiscoverFilters): Mo
 
 export async function discoverMovies(
   filters: DiscoverFilters,
-  lang: 'en' | 'uz' = 'en'
+  lang: 'en' | 'uz' = 'en',
+  options?: { fast?: boolean }
 ): Promise<{
   results: MovieSummary[];
   totalPages: number;
   provider: 'tmdb' | 'wikidata' | 'google_search';
   fallbackNotice: string | null;
 }> {
+  const fast = Boolean(options?.fast);
+  const needsBlockingRatings = Boolean(
+    filters.minImdbRating || filters.minRtRating || filters.minMetascore || filters.minBoxOffice
+  );
+  const nonBlockingFast = fast && !needsBlockingRatings;
+
   if (filters.category === 'box_office_top_100') {
     try {
-      return await getBoxOfficeMojoTop100(filters.mediaType || 'all', filters.page ?? 1);
+      return await getBoxOfficeMojoTop100(filters.mediaType || 'all', filters.page ?? 1, nonBlockingFast, lang);
     } catch {
       // Fall through to local/IMDb high-revenue fallback if Box Office Mojo is unreachable
     }
   }
   if (filters.category === 'imdb_top_100') {
     try {
-      return await getImdbTop100Chart(filters.mediaType || 'all', filters.page ?? 1);
+      return await getImdbTop100Chart(filters.mediaType || 'all', filters.page ?? 1, nonBlockingFast);
     } catch {
       // Fall through cleanly
     }
   }
   if (filters.category === 'rotten_tomatoes') {
     try {
-      return await getRottenTomatoesTopChart(filters.mediaType || 'all', filters.page ?? 1);
+      return await getRottenTomatoesTopChart(filters.mediaType || 'all', filters.page ?? 1, nonBlockingFast);
     } catch {
       // Fall through cleanly
     }
   }
   if (filters.category === 'metascore_top_100') {
     try {
-      const mcRes = await getMetascoreTop100Chart(filters.mediaType || 'all', filters.page ?? 1);
-      await hydrateMovieSummaries(mcRes.results, {
-        timeoutMs: 1150,
-        enrichRtCount: 18,
-        enrichMetascoreCount: 0,
-      });
+      const mcRes = await getMetascoreTop100Chart(filters.mediaType || 'all', filters.page ?? 1, nonBlockingFast);
+      applySyncSummaryHydration(mcRes.results);
+      await applyEnrichmentCacheFromDb(mcRes.results);
+      if (!nonBlockingFast) {
+        await hydrateMovieSummaries(mcRes.results, {
+          timeoutMs: 1150,
+          enrichRtCount: 18,
+          enrichMetascoreCount: 0,
+        });
+      }
       return mcRes;
     } catch {
       // Fall through cleanly
@@ -1180,18 +1232,13 @@ export async function discoverMovies(
     try {
       const res = await discoverTmdbMovies(filters);
       await hydrateMovieSummaries(res.results, {
-        timeoutMs: 1050,
-        enrichRtCount: 18,
-        enrichMetascoreCount: 18,
+        timeoutMs: nonBlockingFast ? 450 : 1050,
+        enrichRtCount: nonBlockingFast ? 0 : 18,
+        enrichMetascoreCount: nonBlockingFast ? 0 : 18,
       });
 
       let filteredResults = res.results;
-      if (
-        filters.minImdbRating ||
-        filters.minRtRating ||
-        filters.minMetascore ||
-        filters.minBoxOffice
-      ) {
+      if (needsBlockingRatings) {
         filteredResults = res.results.filter((m) => {
           if (filters.minImdbRating) {
             const imdb =
@@ -1257,9 +1304,9 @@ export async function discoverMovies(
   const start = (page - 1) * pageSize;
   const paged = filtered.slice(start, start + pageSize);
   await hydrateMovieSummaries(paged, {
-    timeoutMs: 1100,
-    enrichRtCount: 18,
-    enrichMetascoreCount: 18,
+    timeoutMs: nonBlockingFast ? 450 : 1100,
+    enrichRtCount: nonBlockingFast ? 0 : 18,
+    enrichMetascoreCount: nonBlockingFast ? 0 : 18,
   });
 
   return {
@@ -1268,6 +1315,191 @@ export async function discoverMovies(
     provider: wdFallback.results.length > 0 && starterPool.length === 0 ? 'wikidata' : 'google_search',
     fallbackNotice: null,
   };
+}
+
+export async function enrichMoviesBatch(
+  items: Array<{
+    id: string;
+    imdbId?: string | null;
+    title: string;
+    releaseYear?: number | null;
+    mediaType?: MovieSummary['mediaType'] | null;
+  }>
+): Promise<Record<string, MovieBatchEnrichmentPatch>> {
+  const capped = items.slice(0, 24);
+  if (capped.length === 0) return {};
+
+  const cacheKeys = capped.map((item) => getEnrichmentCacheKey(item));
+  const dbHits = await getEnrichmentCacheBatch(cacheKeys);
+
+  const patchMap: Record<string, MovieBatchEnrichmentPatch> = {};
+  const toSave: EnrichmentCacheEntryInput[] = [];
+
+  await Promise.race([
+    Promise.allSettled(
+      capped.map(async (item) => {
+        const key = getEnrichmentCacheKey(item);
+        const dbPatch = dbHits.get(key);
+
+        const ratingsMap = new Map<string, Rating>();
+        const addRatings = (list: Rating[] | undefined) => {
+          for (const r of list || []) {
+            if (!r?.isAvailable) continue;
+            const cur = ratingsMap.get(r.providerId);
+            if (!cur || (!cur.breakdown && r.breakdown)) {
+              ratingsMap.set(r.providerId, r);
+            }
+          }
+        };
+
+        addRatings(dbPatch?.ratings);
+        if (item.imdbId) {
+          const syncImdb = lookupImdbRatingSync(item.imdbId);
+          if (syncImdb && !ratingsMap.has('imdb_omdb')) {
+            ratingsMap.set('imdb_omdb', {
+              provider: 'IMDb',
+              providerId: 'imdb_omdb',
+              value: Number(syncImdb.rating.toFixed(1)),
+              displayValue: `${syncImdb.rating.toFixed(1)}/10`,
+              scale: '10',
+              voteCount: syncImdb.votes,
+              sourceUrl: `https://www.imdb.com/title/${item.imdbId}/`,
+              updatedAt: new Date().toISOString(),
+              isAvailable: true,
+              attributionNote: 'IMDb Official Dataset',
+            });
+          }
+        }
+        addRatings(getCachedRtRatingsByTitle(item.title, item.releaseYear ?? null, item.mediaType ?? null));
+        const mcCached = getCachedMetacriticLookup(item.title, item.mediaType ?? null, item.releaseYear ?? null);
+        addRatings(mcCached?.ratings);
+
+        let boxOfficeAmount = dbPatch?.boxOfficeAmount ?? null;
+        let budgetAmount = dbPatch?.budgetAmount ?? null;
+        let reviewSentiment = dbPatch?.reviewSentiment ?? mcCached?.sentiment ?? null;
+        let awards = dbPatch?.awards ?? null;
+        let runtime = dbPatch?.runtime ?? null;
+        let genres: Genre[] = dbPatch?.genres || [];
+        let fetchedLive = false;
+
+        const missingRt = !ratingsMap.has('rotten_tomatoes_critics');
+        const missingMc = !ratingsMap.has('metacritic_omdb');
+        const missingCinemeta = Boolean(item.imdbId) && (genres.length === 0 || !runtime || !ratingsMap.has('imdb_omdb'));
+        const missingBom = Boolean(item.imdbId) && item.mediaType !== 'series' && !boxOfficeAmount && !budgetAmount;
+
+        const jobs: Array<Promise<void>> = [];
+
+        if (missingRt) {
+          jobs.push(
+            lookupRottenTomatoesRatingsByTitle(item.title, item.releaseYear ?? null, {
+              mediaType: item.mediaType ?? null,
+              includeFullScorecard: false,
+            })
+              .then((list) => {
+                if (list.length > 0) {
+                  addRatings(list);
+                  fetchedLive = true;
+                }
+              })
+              .catch(() => {})
+          );
+        }
+
+        if (missingMc) {
+          jobs.push(
+            lookupMetacriticByTitle(item.title, item.mediaType ?? null, item.releaseYear ?? null)
+              .then((mc) => {
+                if (mc.ratings.length > 0) {
+                  addRatings(mc.ratings);
+                  if (!reviewSentiment && mc.sentiment) reviewSentiment = mc.sentiment;
+                  fetchedLive = true;
+                }
+              })
+              .catch(() => {})
+          );
+        }
+
+        if (missingCinemeta && item.imdbId) {
+          jobs.push(
+            lookupCinemetaMetadata(item.imdbId, item.mediaType ?? null)
+              .then((meta) => {
+                if (!meta) return;
+                if (!runtime && meta.runtime) runtime = meta.runtime;
+                if (genres.length === 0 && meta.genres.length > 0) {
+                  genres = meta.genres.map((name, idx) => ({ id: idx + 1, name }));
+                }
+                if (!awards && meta.awards) awards = meta.awards;
+                if (meta.rating && !ratingsMap.has('imdb_omdb')) {
+                  addRatings([meta.rating]);
+                }
+                fetchedLive = true;
+              })
+              .catch(() => {})
+          );
+        }
+
+        if (missingBom && item.imdbId) {
+          jobs.push(
+            lookupBoxOfficeMojoTitleFinancials(item.imdbId)
+              .then((fin) => {
+                if (!fin) return;
+                if (!boxOfficeAmount && fin.worldwideAmount) boxOfficeAmount = fin.worldwideAmount;
+                if (!budgetAmount && fin.budgetAmount) budgetAmount = fin.budgetAmount;
+                if (fin.worldwideAmount || fin.budgetAmount) fetchedLive = true;
+              })
+              .catch(() => {})
+          );
+        }
+
+        if (jobs.length > 0) {
+          await Promise.allSettled(jobs);
+        }
+
+        const mergedRatings = Array.from(ratingsMap.values());
+        if (
+          mergedRatings.length > 0 ||
+          boxOfficeAmount ||
+          budgetAmount ||
+          reviewSentiment ||
+          awards ||
+          runtime ||
+          genres.length > 0
+        ) {
+          const patch: MovieBatchEnrichmentPatch = {
+            ratings: mergedRatings,
+            boxOfficeAmount,
+            budgetAmount,
+            reviewSentiment,
+            awards,
+            runtime,
+            genres: genres.length > 0 ? genres : undefined,
+          };
+          patchMap[item.id] = patch;
+
+          if (fetchedLive) {
+            toSave.push({
+              cacheKey: key,
+              imdbId: item.imdbId ?? null,
+              ratings: mergedRatings,
+              boxOfficeAmount,
+              budgetAmount,
+              reviewSentiment,
+              awards,
+              runtime,
+              genres,
+            });
+          }
+        }
+      })
+    ),
+    new Promise((resolve) => setTimeout(resolve, 2200)),
+  ]);
+
+  if (toSave.length > 0) {
+    void saveEnrichmentCacheBatch(toSave);
+  }
+
+  return patchMap;
 }
 
 export async function getMovieGenres(): Promise<Genre[]> {
@@ -1290,11 +1522,68 @@ export async function getPersonFilmography(personId: number): Promise<MovieSumma
   return getTmdbPersonMovies(personId);
 }
 
+export async function getBoxOfficeResearch(options: {
+  mode?: BoxOfficeResearchMode;
+  decade?: BoxOfficeDecadeFilter;
+  mediaType?: DiscoverMediaType;
+  page?: number;
+  fast?: boolean;
+  lang?: 'en' | 'uz';
+}): Promise<BoxOfficeResearchResponse> {
+  const mode = options.mode || 'worldwide';
+  const decade = options.decade || 'all';
+  const lang = options.lang === 'uz' ? 'uz' : 'en';
+  try {
+    return await getBoxOfficeMojoResearch(options);
+  } catch {
+    const fallback = await discoverMovies(
+      {
+        category: 'popular',
+        mediaType: options.mediaType || 'all',
+        sortBy: 'revenue.desc',
+        page: options.page ?? 1,
+      },
+      lang,
+      { fast: options.fast }
+    );
+    return {
+      mode,
+      decade,
+      results: fallback.results,
+      totalPages: fallback.totalPages,
+      provider: fallback.provider,
+      fallbackNotice:
+        lang === 'uz'
+          ? "Box Office Mojo vaqtincha javob bermadi; kassa bo'yicha zaxira ro'yxat ko'rsatildi."
+          : 'Box Office Mojo is temporarily unreachable; showing revenue-sorted catalog fallback.',
+      methodologyNote:
+        lang === 'uz'
+          ? 'Zaxira kassa reytingi (nominal USD).'
+          : 'Fallback box office ranking in nominal USD.',
+      referenceYear: CPI_REFERENCE_YEAR,
+    };
+  }
+}
+
 export async function getPersonDetails(
   personIdOrName: string,
   lang: 'en' | 'uz' = 'en'
 ): Promise<PersonProfileDetail | null> {
   const decoded = decodeURIComponent(personIdOrName).trim();
+  if (!decoded) return null;
+
+  const l2Key = `person:v1:${lang}:${decoded.toLowerCase()}`;
+  const memHit = movieCache.get<PersonProfileDetail>(l2Key);
+  if (memHit && !memHit.isStale) {
+    return memHit.value;
+  }
+
+  const dbHit = await getPersonProfileCache(l2Key).catch(() => null);
+  if (dbHit && dbHit.movies.length > 0) {
+    movieCache.set(l2Key, dbHit, 1000 * 60 * 60 * 6);
+    return dbHit;
+  }
+
   let profile: PersonProfileDetail | null = null;
 
   if (/^\d+$/.test(decoded) && isTmdbConfigured()) {
@@ -1375,6 +1664,11 @@ export async function getPersonDetails(
     };
   }
 
+  if (profile) {
+    movieCache.set(l2Key, profile, 1000 * 60 * 60 * 6);
+    void savePersonProfileCache(l2Key, lang, profile);
+  }
+
   return profile;
 }
 
@@ -1393,6 +1687,13 @@ const TASTE_GENRE_TO_TMDB_ID: Array<{ pattern: RegExp; id: number }> = [
   { pattern: /thriller/i, id: 53 },
 ];
 
+function parseDecadeRange(decadeStr: string): { yearFrom: number; yearTo: number } | null {
+  const m = decadeStr.match(/(19\d0|20\d0)/);
+  if (!m) return null;
+  const start = Number(m[1]);
+  return { yearFrom: start, yearTo: start + 9 };
+}
+
 export async function getHomeRecommendations(params: {
   userStates: MovieUserState[];
   duelTasteEvents: DuelTasteEvent[];
@@ -1401,6 +1702,8 @@ export async function getHomeRecommendations(params: {
   lang: 'en' | 'uz';
   excludeShownIds?: string[];
   refreshNonce?: number;
+  limit?: number;
+  strictExcludeShown?: boolean;
 }): Promise<HomeRecommendationItem[]> {
   const {
     userStates,
@@ -1410,8 +1713,11 @@ export async function getHomeRecommendations(params: {
     lang,
     excludeShownIds = [],
     refreshNonce = 0,
+    limit = 6,
+    strictExcludeShown = false,
   } = params;
 
+  const targetCount = Math.max(1, Math.min(24, limit));
   const hardExcludedIds = new Set<string>(listMovieIds);
   const softAvoidIds = new Set<string>(excludeShownIds);
   const positiveStates: MovieUserState[] = [];
@@ -1434,21 +1740,70 @@ export async function getHomeRecommendations(params: {
     }
   }
 
+  const dislikedDirectors = new Set<string>();
+  const dislikedActors = new Set<string>();
+  for (const st of negativeStates) {
+    if (st.movieSnapshot.directorName) dislikedDirectors.add(st.movieSnapshot.directorName.toLowerCase());
+    for (const a of (st.movieSnapshot.castNames || []).slice(0, 3)) {
+      dislikedActors.add(a.toLowerCase());
+    }
+  }
+
+  const favDirectors = new Set(preferences.favoriteDirectors.map((d) => d.toLowerCase()));
+  const favActors = new Set(preferences.favoriteActors.map((a) => a.toLowerCase()));
+  const topDirectorNames: string[] = [...preferences.favoriteDirectors];
+  const topActorNames: string[] = [...preferences.favoriteActors];
+  const seedTmdbIds: Array<{ tmdbId: number; mediaType: 'movie' | 'series' | 'animation' }> = [];
+
+  for (const st of positiveStates) {
+    if (st.movieSnapshot.directorName) {
+      favDirectors.add(st.movieSnapshot.directorName.toLowerCase());
+      if (!topDirectorNames.includes(st.movieSnapshot.directorName)) {
+        topDirectorNames.push(st.movieSnapshot.directorName);
+      }
+    }
+    for (const actor of (st.movieSnapshot.castNames || []).slice(0, 3)) {
+      favActors.add(actor.toLowerCase());
+      if (!topActorNames.includes(actor)) {
+        topActorNames.push(actor);
+      }
+    }
+    if (
+      st.movieSnapshot.tmdbId &&
+      seedTmdbIds.length < 3 &&
+      (st.liked || (typeof st.personalRating === 'number' && st.personalRating >= 8.0))
+    ) {
+      seedTmdbIds.push({
+        tmdbId: st.movieSnapshot.tmdbId,
+        mediaType: st.movieSnapshot.mediaType || 'movie',
+      });
+    }
+  }
+
+  const preferredLanguagesSet = new Set(
+    (preferences.preferredLanguages || []).map((l) => l.trim().toLowerCase()).filter(Boolean)
+  );
+  const preferredDecadeRanges = (preferences.preferredDecades || [])
+    .map(parseDecadeRange)
+    .filter((d): d is { yearFrom: number; yearTo: number } => Boolean(d));
+
   const hasSignals =
     positiveStates.length > 0 ||
     duelTasteEvents.length > 0 ||
     preferences.favoriteGenres.length > 0 ||
     preferences.favoriteDirectors.length > 0 ||
-    preferences.favoriteActors.length > 0;
+    preferences.favoriteActors.length > 0 ||
+    preferredDecadeRanges.length > 0 ||
+    preferences.dislikedGenres.length > 0;
 
   // Build affinity tables before expanding so Stage 1 & 2 can target favorite genres/directors
   const genreAffinity = new Map<string, number>();
   const mediaTypeAffinity = new Map<string, number>();
   for (const g of preferences.favoriteGenres) {
-    genreAffinity.set(g.toLowerCase(), (genreAffinity.get(g.toLowerCase()) || 0) + 20);
+    genreAffinity.set(g.toLowerCase(), (genreAffinity.get(g.toLowerCase()) || 0) + 22);
   }
   for (const g of preferences.dislikedGenres) {
-    genreAffinity.set(g.toLowerCase(), (genreAffinity.get(g.toLowerCase()) || 0) - 24);
+    genreAffinity.set(g.toLowerCase(), (genreAffinity.get(g.toLowerCase()) || 0) - 30);
   }
   for (const st of positiveStates) {
     const mult = st.personalRating && st.personalRating >= 8.5 ? 16 : 10;
@@ -1464,7 +1819,7 @@ export async function getHomeRecommendations(params: {
   }
   for (const st of negativeStates) {
     for (const g of st.movieSnapshot.genres || []) {
-      genreAffinity.set(g.name.toLowerCase(), (genreAffinity.get(g.name.toLowerCase()) || 0) - 12);
+      genreAffinity.set(g.name.toLowerCase(), (genreAffinity.get(g.name.toLowerCase()) || 0) - 18);
     }
   }
   for (const ev of duelTasteEvents.slice(0, 40)) {
@@ -1472,7 +1827,7 @@ export async function getHomeRecommendations(params: {
       genreAffinity.set(g.toLowerCase(), (genreAffinity.get(g.toLowerCase()) || 0) + 7);
     }
     for (const g of ev.loserGenres || []) {
-      genreAffinity.set(g.toLowerCase(), (genreAffinity.get(g.toLowerCase()) || 0) - 2.5);
+      genreAffinity.set(g.toLowerCase(), (genreAffinity.get(g.toLowerCase()) || 0) - 3);
     }
   }
 
@@ -1507,9 +1862,10 @@ export async function getHomeRecommendations(params: {
 
   if (isTmdbConfigured()) {
     try {
-      const stage1Reqs: Array<Promise<{ results: MovieSummary[]; totalPages: number }>> = [
+      // Multi-strategy Stage 1 retrieval: NO mandatory minimum rating gate!
+      const stage1Reqs: Array<Promise<{ results: MovieSummary[] } | MovieSummary[]>> = [
         discoverTmdbMovies({ category: 'trending', mediaType: 'movie', page: basePage }),
-        discoverTmdbMovies({ category: 'top_rated', mediaType: 'movie', page: basePage }),
+        discoverTmdbMovies({ category: 'popular', mediaType: 'movie', page: basePage }),
         discoverTmdbMovies({ category: 'popular', mediaType: 'series', page: ((basePage - 1) % 3) + 1 }),
       ];
       if (topTmdbGenreIds[0]) {
@@ -1518,13 +1874,49 @@ export async function getHomeRecommendations(params: {
             category: 'custom',
             mediaType: topTmdbGenreIds[0] === 16 ? 'animation' : 'movie',
             genreId: topTmdbGenreIds[0] === 16 ? null : topTmdbGenreIds[0],
-            minRating: 7.0,
             page: basePage,
           })
         );
       }
-      const [starterPool, ...tmdbBatches] = await Promise.all([starterPromise, ...stage1Reqs]);
-      for (const b of tmdbBatches) addCandidates(b.results);
+      if (preferredDecadeRanges[0]) {
+        stage1Reqs.push(
+          discoverTmdbByTraits({
+            yearFrom: preferredDecadeRanges[0].yearFrom,
+            yearTo: preferredDecadeRanges[0].yearTo,
+            genreIds: topTmdbGenreIds.slice(0, 2),
+            page: basePage,
+          })
+        );
+      }
+      for (const seed of seedTmdbIds.slice(0, 2)) {
+        stage1Reqs.push(getTmdbSimilarRecommendedSeeds(seed.tmdbId, seed.mediaType));
+      }
+
+      // Resolve top director & actor IDs in parallel for targeted discovery
+      const directorIdPromise = topDirectorNames[0]
+        ? searchTmdbPersonId(topDirectorNames[0])
+        : Promise.resolve(null);
+      const actorIdPromise = topActorNames[0]
+        ? searchTmdbPersonId(topActorNames[0])
+        : Promise.resolve(null);
+
+      const [starterPool, directorId, actorId, ...stage1Results] = await Promise.all([
+        starterPromise,
+        directorIdPromise,
+        actorIdPromise,
+        ...stage1Reqs,
+      ]);
+
+      for (const r of stage1Results) {
+        addCandidates(Array.isArray(r) ? r : r.results);
+      }
+      if (directorId || actorId) {
+        const personBatches = await Promise.all([
+          directorId ? discoverTmdbByTraits({ crewId: directorId, page: 1 }) : Promise.resolve([]),
+          actorId ? discoverTmdbByTraits({ castId: actorId, page: 1 }) : Promise.resolve([]),
+        ]);
+        for (const list of personBatches) addCandidates(list);
+      }
       addCandidates(starterPool);
     } catch {
       addCandidates(await starterPromise);
@@ -1533,12 +1925,13 @@ export async function getHomeRecommendations(params: {
     addCandidates(await starterPromise);
   }
 
-  // Stage 2: Immediate Multi-Page Expansion if strict unseen < 14
-  if (countStrictUnseen() < 14) {
+  // Stage 2: Immediate Multi-Strategy Expansion if strict unseen < targetCount + 8
+  if (countStrictUnseen() < targetCount + 8) {
     if (isTmdbConfigured()) {
       try {
         const nextPage = basePage + 1;
         const page3 = basePage + 2;
+        const langSeed = Array.from(preferredLanguagesSet).find((l) => l !== 'en');
         const extraBatches = await Promise.allSettled([
           discoverTmdbMovies({ category: 'trending', mediaType: 'movie', page: nextPage }),
           discoverTmdbMovies({ category: 'top_rated', mediaType: 'movie', page: nextPage }),
@@ -1549,20 +1942,22 @@ export async function getHomeRecommendations(params: {
                 category: 'custom',
                 mediaType: 'movie',
                 genreId: topTmdbGenreIds[1],
-                minRating: 6.8,
                 page: nextPage,
               })
             : discoverTmdbMovies({ category: 'top_rated', mediaType: 'series', page: 2 }),
+          langSeed ? discoverTmdbByTraits({ language: langSeed, page: 1 }) : Promise.resolve([]),
         ]);
         for (const r of extraBatches) {
-          if (r.status === 'fulfilled') addCandidates(r.value.results);
+          if (r.status === 'fulfilled') {
+            addCandidates(Array.isArray(r.value) ? r.value : r.value.results);
+          }
         }
       } catch {
         // continue to curated fallback pool below
       }
     }
 
-    if (countStrictUnseen() < 14) {
+    if (countStrictUnseen() < targetCount + 8) {
       const seedTerms = [...topTasteGenreNames, ...preferences.favoriteDirectors].slice(0, 4);
       const [expandedPool, wdTrending] = await Promise.all([
         expandCuratedFallbackPool(seedTerms).catch(() => [] as MovieSummary[]),
@@ -1573,8 +1968,8 @@ export async function getHomeRecommendations(params: {
     }
   }
 
-  // Stage 3: Extreme safety expansion if user has excluded dozens of items across sessions
-  if (countStrictUnseen() < 6) {
+  // Stage 3: Safety expansion if user has excluded dozens of items across sessions
+  if (countStrictUnseen() < targetCount) {
     if (isTmdbConfigured()) {
       const deepBatches = await Promise.allSettled([
         discoverTmdbMovies({ category: 'popular', mediaType: 'movie', page: basePage + 3 }),
@@ -1585,7 +1980,7 @@ export async function getHomeRecommendations(params: {
         if (r.status === 'fulfilled') addCandidates(r.value.results);
       }
     }
-    if (countStrictUnseen() < 6) {
+    if (countStrictUnseen() < targetCount) {
       const extraQueries = await expandCuratedFallbackPool(['thriller', 'sci-fi', 'drama', 'animation']).catch(
         () => [] as MovieSummary[]
       );
@@ -1593,19 +1988,8 @@ export async function getHomeRecommendations(params: {
     }
   }
 
-  const favDirectors = new Set(preferences.favoriteDirectors.map((d) => d.toLowerCase()));
-  const favActors = new Set(preferences.favoriteActors.map((a) => a.toLowerCase()));
-  for (const st of positiveStates) {
-    if (st.movieSnapshot.directorName) {
-      favDirectors.add(st.movieSnapshot.directorName.toLowerCase());
-    }
-    for (const actor of (st.movieSnapshot.castNames || []).slice(0, 3)) {
-      favActors.add(actor.toLowerCase());
-    }
-  }
-
   const scoreCandidate = (m: MovieSummary, idx: number): HomeRecommendationItem => {
-    const imdbOrTmdb = getPrimaryScoreValue(m) || 7.4;
+    const imdbOrTmdb = getPrimaryScoreValue(m) || 7.2;
 
     if (!hasSignals) {
       const score = Math.min(95, Math.max(76, Math.round(imdbOrTmdb * 10 - (idx % 12) * 0.4)));
@@ -1625,15 +2009,15 @@ export async function getHomeRecommendations(params: {
       };
     }
 
-    let score = 60 + Math.min(18, Math.max(0, (imdbOrTmdb - 6.0) * 5));
+    let score = 60 + Math.min(18, Math.max(-4, (imdbOrTmdb - 6.0) * 4.5));
     const matchedGenres: string[] = [];
     for (const g of m.genres || []) {
       const w = genreAffinity.get(g.name.toLowerCase()) || 0;
       if (w > 0) {
-        score += Math.min(15, w * 0.45);
+        score += Math.min(16, w * 0.5);
         matchedGenres.push(g.name);
       } else if (w < 0) {
-        score += Math.max(-20, w * 0.65);
+        score += Math.max(-28, w * 0.85);
       }
     }
 
@@ -1649,19 +2033,38 @@ export async function getHomeRecommendations(params: {
           : `Matches your taste in ${matchedGenres.slice(0, 2).join(' & ')}`
       );
     }
-    if (m.directorName && favDirectors.has(m.directorName.toLowerCase())) {
-      score += 11;
-      signals.push(lang === 'uz' ? `Rejissyor: ${m.directorName}` : `Director: ${m.directorName}`);
+    if (m.directorName) {
+      const dLower = m.directorName.toLowerCase();
+      if (favDirectors.has(dLower)) {
+        score += 13;
+        signals.push(lang === 'uz' ? `Rejissyor: ${m.directorName}` : `Director: ${m.directorName}`);
+      } else if (dislikedDirectors.has(dLower)) {
+        score -= 15;
+      }
     }
     if (m.castNames?.some((a) => favActors.has(a.toLowerCase()))) {
-      score += 8;
+      score += 9;
       signals.push(lang === 'uz' ? 'Sevimli aktyor ishtirokida' : 'Features favorite cast');
+    } else if (m.castNames?.some((a) => dislikedActors.has(a.toLowerCase()))) {
+      score -= 8;
     }
+
+    if (
+      m.releaseYear &&
+      preferredDecadeRanges.some((r) => m.releaseYear! >= r.yearFrom && m.releaseYear! <= r.yearTo)
+    ) {
+      score += 6;
+      signals.push(lang === 'uz' ? `${Math.floor(m.releaseYear / 10) * 10}-yillar` : `${Math.floor(m.releaseYear / 10) * 10}s era`);
+    }
+    if (m.originalLanguage && preferredLanguagesSet.has(m.originalLanguage.toLowerCase())) {
+      score += 4;
+    }
+
     if (imdbOrTmdb >= 8.0) {
       signals.push(`IMDb ${imdbOrTmdb.toFixed(1)}`);
     }
 
-    const finalScore = Math.max(66, Math.min(98, Math.round(score)));
+    const finalScore = Math.max(40, Math.min(98, Math.round(score)));
     const reason =
       signals[0] ||
       (lang === 'uz'
@@ -1687,9 +2090,9 @@ export async function getHomeRecommendations(params: {
     const item = scoreCandidate(m, idx);
     if (!hardExcludedIds.has(m.id) && !softAvoidIds.has(m.id)) {
       strictUnseen.push(item);
-    } else if (!hardExcludedIds.has(m.id)) {
+    } else if (!hardExcludedIds.has(m.id) && !strictExcludeShown) {
       cycledUnlisted.push(item);
-    } else {
+    } else if (!strictExcludeShown) {
       emergencyBackfill.push(item);
     }
   });
@@ -1708,14 +2111,14 @@ export async function getHomeRecommendations(params: {
   sortBucket(cycledUnlisted);
   sortBucket(emergencyBackfill);
 
-  // Pick 6 with primary genre diversity cap (max 2 per primary genre) first
+  // Pick up to targetCount with primary genre diversity cap (max 2 per primary genre) first
   const selected: HomeRecommendationItem[] = [];
   const selectedIds = new Set<string>();
   const genreCounts = new Map<string, number>();
 
   const takeFromBucket = (bucket: HomeRecommendationItem[], enforceDiversity: boolean) => {
     for (const item of bucket) {
-      if (selected.length >= 6) break;
+      if (selected.length >= targetCount) break;
       if (selectedIds.has(item.movie.id)) continue;
       const primaryGenre = (item.movie.genres[0]?.name || 'other').toLowerCase();
       if (enforceDiversity && (genreCounts.get(primaryGenre) || 0) >= 2) continue;
@@ -1726,24 +2129,28 @@ export async function getHomeRecommendations(params: {
   };
 
   takeFromBucket(strictUnseen, true);
-  if (selected.length < 6) takeFromBucket(strictUnseen, false);
-  if (selected.length < 6) takeFromBucket(cycledUnlisted, true);
-  if (selected.length < 6) takeFromBucket(cycledUnlisted, false);
-  if (selected.length < 6) takeFromBucket(emergencyBackfill, false);
+  if (selected.length < targetCount) takeFromBucket(strictUnseen, false);
+  if (!strictExcludeShown) {
+    if (selected.length < targetCount) takeFromBucket(cycledUnlisted, true);
+    if (selected.length < targetCount) takeFromBucket(cycledUnlisted, false);
+    if (selected.length < targetCount) takeFromBucket(emergencyBackfill, false);
+  }
 
-  const topSix = selected.slice(0, 6);
+  const finalPicks = selected.slice(0, targetCount);
 
-  // Fast bounded Cinemeta + IMDb + Rotten Tomatoes + Metascore backfill for the 6 Home picks
-  await hydrateMovieSummaries(
-    topSix.map((item) => item.movie),
-    {
-      timeoutMs: 1200,
-      enrichRtCount: 6,
-      enrichMetascoreCount: 6,
-    }
-  );
+  if (finalPicks.length > 0) {
+    // Fast bounded Cinemeta + IMDb + Rotten Tomatoes + Metascore backfill for the selected Home picks
+    await hydrateMovieSummaries(
+      finalPicks.map((item) => item.movie),
+      {
+        timeoutMs: 1200,
+        enrichRtCount: finalPicks.length,
+        enrichMetascoreCount: finalPicks.length,
+      }
+    );
+  }
 
-  return topSix;
+  return finalPicks;
 }
 
 function toAssistantDossier(movie: Movie, lang: 'en' | 'uz'): AssistantMovieDossier {

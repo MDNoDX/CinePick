@@ -14,8 +14,7 @@ import {
   ThumbsUp,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
-import { fetchPersonProfileApi } from '../../lib/api/client';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   formatLanguageLabel,
   formatMoneyCompact,
@@ -35,7 +34,7 @@ import {
   translateReleaseStatus,
   translateSentiment,
 } from '../../lib/i18n';
-import { fetchMovieDetailQueryFn, queryKeys } from '../../lib/queries';
+import { fetchMovieDetailQueryFn, fetchPersonDetailQueryFn, queryKeys } from '../../lib/queries';
 import type {
   Movie,
   MovieList,
@@ -137,11 +136,11 @@ export function MovieDetailModal({
 }: MovieDetailModalProps) {
   const t = COPY[lang];
   const [activeTrailerKey, setActiveTrailerKey] = useState<string | null>(null);
-  const [personProfile, setPersonProfile] = useState<PersonProfileDetail | null>(null);
-  const [loadingPerson, setLoadingPerson] = useState(false);
+  const [selectedPerson, setSelectedPerson] = useState<{ identifier: string; name: string } | null>(null);
   const [showListPicker, setShowListPicker] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [ratingModalOpen, setRatingModalOpen] = useState(false);
+  const listPickerRef = useRef<HTMLDivElement>(null);
 
   const localMatch = useMemo(
     () => (movieId ? previewMovie || knownSummaries.find((s) => s.id === movieId) || null : null),
@@ -163,12 +162,34 @@ export function MovieDetailModal({
     retry: 1,
   });
 
+  const personQuery = useQuery({
+    queryKey: selectedPerson
+      ? queryKeys.personDetail(selectedPerson.identifier, lang)
+      : ['personDetail', 'none', lang],
+    queryFn: () => fetchPersonDetailQueryFn(selectedPerson!.identifier, lang),
+    enabled: Boolean(selectedPerson?.identifier),
+    staleTime: 15 * 60_000,
+    gcTime: 30 * 60_000,
+    retry: 1,
+  });
+
   useEffect(() => {
     setActiveTrailerKey(null);
-    setPersonProfile(null);
+    setSelectedPerson(null);
     setShowListPicker(false);
     setLightboxIndex(null);
   }, [movieId]);
+
+  useEffect(() => {
+    if (!showListPicker) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (listPickerRef.current && !listPickerRef.current.contains(e.target as Node)) {
+        setShowListPicker(false);
+      }
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    return () => window.removeEventListener('mousedown', onPointerDown);
+  }, [showListPicker]);
 
   useEffect(() => {
     if (detailQuery.data?.videos && detailQuery.data.videos.length > 0 && !activeTrailerKey) {
@@ -184,6 +205,24 @@ export function MovieDetailModal({
     return null;
   }, [detailQuery.data, detailQuery.isError, isCustom, localMatch, movieId]);
 
+  const personProfile: PersonProfileDetail | null = useMemo(() => {
+    const raw = personQuery.data;
+    if (!raw) return null;
+    const filtered = raw.movies.filter((m) => m.id !== movie?.id);
+    filtered.sort((a, b) => {
+      const ra = getPrimaryRating(a)?.value ?? 0;
+      const rb = getPrimaryRating(b)?.value ?? 0;
+      if (rb !== ra) return rb - ra;
+      return (b.popularity || 0) - (a.popularity || 0);
+    });
+    return {
+      ...raw,
+      movies: filtered.slice(0, 8),
+    };
+  }, [personQuery.data, movie?.id]);
+
+  const loadingPerson = Boolean(selectedPerson && personQuery.isPending && !personProfile);
+
   const loading = Boolean(movieId && !isCustom && detailQuery.isPending && !movie);
   const error =
     detailQuery.isError && !movie
@@ -195,11 +234,17 @@ export function MovieDetailModal({
   useEffect(() => {
     if (!movieId || lightboxIndex !== null) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        if (showListPicker) {
+          setShowListPicker(false);
+          return;
+        }
+        onClose();
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [lightboxIndex, movieId, onClose]);
+  }, [lightboxIndex, movieId, onClose, showListPicker]);
 
   const lightboxImages: LightboxImageItem[] = useMemo(() => {
     if (!movie) return [];
@@ -228,29 +273,9 @@ export function MovieDetailModal({
 
   if (!movieId) return null;
 
-  const handleLoadPerson = async (id: number, name: string) => {
-    setLoadingPerson(true);
-    try {
-      const identifier = id > 100 && movie?.sourceProvider === 'tmdb' ? id : name;
-      const profile = await fetchPersonProfileApi(identifier, lang);
-      if (profile) {
-        const filtered = profile.movies.filter((m) => m.id !== movie?.id);
-        filtered.sort((a, b) => {
-          const ra = getPrimaryRating(a)?.value ?? 0;
-          const rb = getPrimaryRating(b)?.value ?? 0;
-          if (rb !== ra) return rb - ra;
-          return (b.popularity || 0) - (a.popularity || 0);
-        });
-        setPersonProfile({
-          ...profile,
-          movies: filtered.slice(0, 8),
-        });
-      }
-    } catch {
-      setPersonProfile(null);
-    } finally {
-      setLoadingPerson(false);
-    }
+  const handleLoadPerson = (id: number, name: string) => {
+    const identifier = id > 100 && movie?.sourceProvider === 'tmdb' ? String(id) : name;
+    setSelectedPerson({ identifier, name });
   };
 
   const toSummary = (m: Movie): MovieSummary => ({
@@ -427,7 +452,7 @@ export function MovieDetailModal({
                   </p>
 
                   <div className="flex flex-wrap items-center gap-2 pt-1">
-                    <div className="relative">
+                    <div className="relative" ref={listPickerRef}>
                       <button
                         type="button"
                         onClick={() => {
@@ -435,6 +460,7 @@ export function MovieDetailModal({
                           else if (isSelected) onRemove(movie.id);
                           else onAdd(toSummary(movie));
                         }}
+                        aria-expanded={showListPicker}
                         className={`inline-flex min-h-[40px] items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition-colors ${
                           isSelected
                             ? 'border border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
@@ -446,7 +472,7 @@ export function MovieDetailModal({
                       </button>
 
                       {showListPicker && (
-                        <div className="cp-surface absolute left-0 top-12 z-30 w-56 rounded-xl p-1.5 shadow-2xl space-y-0.5">
+                        <div className="cp-surface cp-popover-in absolute left-0 top-12 z-30 w-56 rounded-xl p-1.5 shadow-2xl space-y-0.5">
                           {lists.map((l) => {
                             const inList = l.items.some((i) => i.movieId === movie.id);
                             return (
@@ -849,6 +875,73 @@ export function MovieDetailModal({
                     </div>
                   </div>
 
+                  {movie.boxOfficeBreakdown?.domesticAmount && (
+                    <div className="flex justify-between gap-4 border-b border-[var(--border-subtle)] pb-2">
+                      <span className="text-[var(--text-muted)]">
+                        {lang === 'uz' ? 'AQSh ichki kassa' : 'US Domestic Box Office'}
+                      </span>
+                      <span className="font-mono-num font-semibold text-[var(--text-primary)]">
+                        {formatMoneyCompact(movie.boxOfficeBreakdown.domesticAmount, lang)}
+                      </span>
+                    </div>
+                  )}
+
+                  {movie.boxOfficeBreakdown?.internationalAmount && (
+                    <div className="flex justify-between gap-4 border-b border-[var(--border-subtle)] pb-2">
+                      <span className="text-[var(--text-muted)]">
+                        {lang === 'uz' ? 'Xalqaro kassa' : 'International Box Office'}
+                      </span>
+                      <span className="font-mono-num font-semibold text-[var(--text-primary)]">
+                        {formatMoneyCompact(movie.boxOfficeBreakdown.internationalAmount, lang)}
+                      </span>
+                    </div>
+                  )}
+
+                  {movie.boxOfficeBreakdown?.openingWeekendAmount && (
+                    <div className="flex justify-between gap-4 border-b border-[var(--border-subtle)] pb-2">
+                      <span className="text-[var(--text-muted)]">
+                        {lang === 'uz' ? 'Ilk dam olish kunlari (AQSh)' : 'Opening Weekend (US)'}
+                      </span>
+                      <span className="font-mono-num font-semibold text-[var(--text-primary)]">
+                        {formatMoneyCompact(movie.boxOfficeBreakdown.openingWeekendAmount, lang)}
+                      </span>
+                    </div>
+                  )}
+
+                  {typeof movie.boxOfficeBreakdown?.grossToBudgetMultiple === 'number' && (
+                    <div className="flex justify-between gap-4 border-b border-[var(--border-subtle)] pb-2">
+                      <span className="text-[var(--text-muted)]">
+                        {lang === 'uz' ? 'Kassa / Byudjet nisbati' : 'Gross-to-Budget Multiple'}
+                      </span>
+                      <span className="font-mono-num font-semibold text-[var(--accent)]">
+                        {movie.boxOfficeBreakdown.grossToBudgetMultiple.toFixed(2)}x
+                      </span>
+                    </div>
+                  )}
+
+                  {movie.boxOfficeBreakdown?.inflationAdjustedDomestic && (
+                    <div className="flex justify-between gap-4 border-b border-[var(--border-subtle)] pb-2">
+                      <span className="text-[var(--text-muted)]">
+                        {lang === 'uz'
+                          ? `AQSh ichki (${movie.boxOfficeBreakdown.inflationAdjustedDomestic.referenceYear} inflyatsiya)`
+                          : `US Domestic (${movie.boxOfficeBreakdown.inflationAdjustedDomestic.referenceYear} Adj.)`}
+                      </span>
+                      <div className="text-right">
+                        <span className="font-mono-num font-semibold text-emerald-400">
+                          {formatMoneyCompact(
+                            movie.boxOfficeBreakdown.inflationAdjustedDomestic.adjustedAmount,
+                            lang
+                          )}
+                        </span>
+                        <p className="text-[10px] text-[var(--text-muted)]">
+                          {lang === 'uz'
+                            ? 'US BLS CPI-U · faqat AQSh ichki bozori'
+                            : 'US BLS CPI-U · US Domestic market only'}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
                   <div className="flex justify-between gap-4">
                     <span className="text-[var(--text-muted)]">
                       {lang === 'uz' ? 'Holati' : 'Status'}
@@ -935,7 +1028,7 @@ export function MovieDetailModal({
                       )}
                       <div className="space-y-1">
                         <h3 className="font-display text-lg font-bold text-[var(--text-primary)]">
-                          {loadingPerson ? t.common.loading : personProfile?.name}
+                          {loadingPerson ? selectedPerson?.name || t.common.loading : personProfile?.name}
                         </h3>
                         {personProfile && (personProfile.birthday || personProfile.placeOfBirth) && (
                           <p className="text-xs text-[var(--text-muted)]">
@@ -951,8 +1044,8 @@ export function MovieDetailModal({
                     </div>
                     <button
                       type="button"
-                      onClick={() => setPersonProfile(null)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] px-2.5 py-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      onClick={() => setSelectedPerson(null)}
+                      className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-[var(--border-subtle)] px-2.5 py-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                     >
                       <ArrowLeft className="h-3.5 w-3.5" />
                       <span>{t.detail.backToMovie}</span>

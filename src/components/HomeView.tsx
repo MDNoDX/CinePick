@@ -1,7 +1,8 @@
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Check, Compass, Loader2, Play, Plus, RefreshCw, Search, Sparkles, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { AppView } from '../hooks/useCinePickStore';
-import { suggestMoviesApi } from '../lib/api/client';
+import { fetchSuggestQueryFn, queryKeys } from '../lib/queries';
 import { getPrimaryRating } from '../lib/assets';
 import { type AppLanguage, COPY, getGenreLineLocalized } from '../lib/i18n';
 import type {
@@ -23,6 +24,8 @@ interface HomeViewProps {
   movieUserStates: Record<string, MovieUserState>;
   homeRecommendations: HomeRecommendationItem[];
   homeRecsLoading: boolean;
+  homeHasMore?: boolean;
+  homeRecsLoadingMore?: boolean;
   selectionIds: Set<string>;
   savedIds: Set<string>;
   userRatingMap: Map<string, number>;
@@ -33,6 +36,7 @@ interface HomeViewProps {
   onQuickSearch: (query: string) => void;
   onQuickDiscover: (category: string) => void;
   onRefreshRecommendations: (force?: boolean) => void;
+  onLoadMoreRecommendations?: () => void;
   onAdd: (movie: MovieSummary, targetListId?: string) => void;
   onRemove: (movieId: string, listId?: string) => void;
   onTogglePlanned?: (movie: MovieSummary) => void;
@@ -66,6 +70,8 @@ export function HomeView({
   movieUserStates,
   homeRecommendations,
   homeRecsLoading,
+  homeHasMore = false,
+  homeRecsLoadingMore = false,
   selectionIds,
   savedIds,
   userRatingMap,
@@ -76,6 +82,7 @@ export function HomeView({
   onQuickSearch,
   onQuickDiscover,
   onRefreshRecommendations,
+  onLoadMoreRecommendations,
   onAdd,
   onRemove,
   onTogglePlanned,
@@ -88,8 +95,7 @@ export function HomeView({
 }: HomeViewProps) {
   const t = COPY[lang];
   const [heroQuery, setHeroQuery] = useState('');
-  const [suggestions, setSuggestions] = useState<MovieSummary[]>([]);
-  const [suggestLoading, setSuggestLoading] = useState(false);
+  const [debouncedQuery, setDebouncedQuery] = useState('');
   const [showDropdown, setShowDropdown] = useState(false);
   const [activeIdx, setActiveIdx] = useState(-1);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -109,34 +115,34 @@ export function HomeView({
   useEffect(() => {
     const trimmed = heroQuery.trim();
     if (!trimmed) {
-      setSuggestions([]);
-      setSuggestLoading(false);
+      setDebouncedQuery('');
       setActiveIdx(-1);
       return;
     }
+    const timer = window.setTimeout(() => {
+      setDebouncedQuery(trimmed);
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [heroQuery]);
 
-    const controller = new AbortController();
-    setSuggestLoading(true);
-    const timer = window.setTimeout(async () => {
-      try {
-        const res = await suggestMoviesApi(trimmed, controller.signal);
-        setSuggestions(res.results);
-        onRememberMovies?.(res.results);
-        setActiveIdx(-1);
-      } catch (err) {
-        if ((err as Error).name !== 'AbortError') {
-          setSuggestions([]);
-        }
-      } finally {
-        setSuggestLoading(false);
-      }
-    }, 240);
+  const suggestQuery = useQuery({
+    queryKey: queryKeys.suggest(debouncedQuery, 'all'),
+    queryFn: ({ signal }) => fetchSuggestQueryFn(debouncedQuery, 'all', signal),
+    enabled: debouncedQuery.length > 0,
+    placeholderData: keepPreviousData,
+    staleTime: 2 * 60_000,
+    gcTime: 10 * 60_000,
+  });
 
-    return () => {
-      window.clearTimeout(timer);
-      controller.abort();
-    };
-  }, [heroQuery, onRememberMovies]);
+  const suggestions = debouncedQuery.length > 0 ? suggestQuery.data?.results ?? [] : [];
+  const suggestLoading = debouncedQuery.length > 0 && suggestQuery.isFetching;
+
+  useEffect(() => {
+    if (suggestQuery.data?.results?.length) {
+      onRememberMovies?.(suggestQuery.data.results);
+      setActiveIdx(-1);
+    }
+  }, [suggestQuery.data, onRememberMovies]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -255,11 +261,11 @@ export function HomeView({
                     type="button"
                     onClick={() => {
                       setHeroQuery('');
-                      setSuggestions([]);
+                      setDebouncedQuery('');
                       inputRef.current?.focus();
                     }}
                     aria-label={t.common.clear}
-                    className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
+                    className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
@@ -422,30 +428,48 @@ export function HomeView({
             ))}
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {homeRecommendations.slice(0, 6).map((item, idx) => (
-              <MovieCard
-                key={item.movie.id}
-                movie={item.movie}
-                lang={lang}
-                lists={lists}
-                strictPoster={true}
-                userState={movieUserStates[item.movie.id] ?? null}
-                userRating={userRatingMap.get(item.movie.id) ?? null}
-                isSelected={selectionIds.has(item.movie.id)}
-                isSaved={savedIds.has(item.movie.id)}
-                onAdd={onAdd}
-                onRemove={onRemove}
-                onTogglePlanned={onTogglePlanned}
-                onOpenDetails={onOpenDetails}
-                onToggleSave={onToggleSave}
-                onSetWatchStatus={onSetWatchStatus}
-                onRateDecimal={onRateDecimal}
-                rankBadge={idx + 1}
-                matchScoreBadge={item.matchScore}
-                reasonLine={item.reason}
-              />
-            ))}
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {homeRecommendations.map((item, idx) => (
+                <MovieCard
+                  key={item.movie.id}
+                  movie={item.movie}
+                  lang={lang}
+                  lists={lists}
+                  strictPoster={true}
+                  userState={movieUserStates[item.movie.id] ?? null}
+                  userRating={userRatingMap.get(item.movie.id) ?? null}
+                  isSelected={selectionIds.has(item.movie.id)}
+                  isSaved={savedIds.has(item.movie.id)}
+                  onAdd={onAdd}
+                  onRemove={onRemove}
+                  onTogglePlanned={onTogglePlanned}
+                  onOpenDetails={onOpenDetails}
+                  onToggleSave={onToggleSave}
+                  onSetWatchStatus={onSetWatchStatus}
+                  onRateDecimal={onRateDecimal}
+                  rankBadge={idx + 1}
+                  matchScoreBadge={item.matchScore}
+                  reasonLine={item.reason}
+                />
+              ))}
+            </div>
+
+            {onLoadMoreRecommendations && homeHasMore && homeRecommendations.length > 0 && (
+              <div className="flex justify-center pt-1">
+                <button
+                  type="button"
+                  onClick={onLoadMoreRecommendations}
+                  disabled={homeRecsLoadingMore || homeRecsLoading}
+                  className="cp-surface inline-flex min-h-[44px] items-center gap-2 rounded-xl px-5 py-2 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--accent)] disabled:opacity-50 whitespace-nowrap transition-colors"
+                >
+                  {homeRecsLoadingMore && <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent)]" />}
+                  <span>
+                    {lang === 'uz' ? 'Yana tavsiyalar yuklash' : 'Load more picks'}
+                  </span>
+                </button>
+              </div>
+            )}
           </div>
         )}
       </section>

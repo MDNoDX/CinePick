@@ -6,14 +6,16 @@ import { SearchView } from './components/SearchView';
 import { DuelHubView } from './components/duel/DuelHubView';
 import { SwipeDeckView } from './components/swipe/SwipeDeckView';
 import { FinalSelectionView } from './components/swipe/FinalSelectionView';
+import { SharedRankingModal } from './components/swipe/SharedRankingModal';
 import { AssistantView } from './components/assistant/AssistantView';
 import { ProfileView } from './components/profile/ProfileView';
 import { MovieDetailModal } from './components/movie/MovieDetailModal';
 import { AddCustomMovieModal } from './components/movie/AddCustomMovieModal';
 import { ConfirmDialog } from './components/common/ConfirmDialog';
 import { useCinePickStore } from './hooks/useCinePickStore';
+import { fetchSharedRankingApi } from './lib/api/client';
 import { COPY } from './lib/i18n';
-import type { DiscoverFilters } from './types/movie';
+import type { DiscoverFilters, SharedRankingSnapshot } from './types/movie';
 
 export default function App() {
   const store = useCinePickStore();
@@ -28,6 +30,10 @@ export default function App() {
   const [systemPrefersReduced, setSystemPrefersReduced] = useState(false);
   const [customAddOpen, setCustomAddOpen] = useState(false);
   const [customAddPrefill, setCustomAddPrefill] = useState('');
+  const [sharedModalOpen, setSharedModalOpen] = useState(false);
+  const [sharedSnapshot, setSharedSnapshot] = useState<SharedRankingSnapshot | null>(null);
+  const [sharedLoading, setSharedLoading] = useState(false);
+  const [sharedError, setSharedError] = useState<string | null>(null);
 
   const openCustomAdd = (prefill = '') => {
     setCustomAddPrefill(prefill);
@@ -101,6 +107,63 @@ export default function App() {
   useEffect(() => {
     document.documentElement.lang = lang;
   }, [lang]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const sp = new URLSearchParams(window.location.search);
+    const shareSlug = sp.get('share')?.trim();
+    if (!shareSlug) return;
+
+    let cancelled = false;
+    setSharedModalOpen(true);
+    setSharedLoading(true);
+    setSharedError(null);
+    fetchSharedRankingApi(shareSlug)
+      .then((snap) => {
+        if (!cancelled) setSharedSnapshot(snap);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setSharedError(err instanceof Error ? err.message : COPY[lang].sharedModal.notFound);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setSharedLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleCloseSharedModal = useCallback(() => {
+    setSharedModalOpen(false);
+    if (typeof window !== 'undefined') {
+      const sp = new URLSearchParams(window.location.search);
+      if (sp.has('share')) {
+        sp.delete('share');
+        const nextSearch = sp.toString();
+        const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}`;
+        window.history.replaceState(null, '', nextUrl);
+      }
+    }
+  }, []);
+
+  const handleSaveSharedAsWatchlist = useCallback(
+    (snapshot: SharedRankingSnapshot) => {
+      store.importSharedRankingList(snapshot);
+      store.pushToast(t.sharedModal.savedToLists, 'success');
+      handleCloseSharedModal();
+      store.setDuelStage('lists');
+      store.setActiveView('duel');
+    },
+    [store, t.sharedModal.savedToLists, handleCloseSharedModal]
+  );
+
+  const creatorDisplayName =
+    [store.state.userProfile.firstName, store.state.userProfile.lastName].filter(Boolean).join(' ').trim() ||
+    store.state.userProfile.username ||
+    '';
 
   const effectiveReduceMotion =
     store.state.reduceMotion === 'on' || (store.state.reduceMotion === 'system' && systemPrefersReduced);
@@ -193,6 +256,8 @@ export default function App() {
                 movieUserStates={store.movieUserStates}
                 homeRecommendations={store.homeRecommendations}
                 homeRecsLoading={store.homeRecsLoading}
+                homeHasMore={store.homeHasMore}
+                homeRecsLoadingMore={store.homeRecsLoadingMore}
                 selectionIds={store.selectionIds}
                 savedIds={store.savedIds}
                 userRatingMap={store.userRatingMap}
@@ -203,6 +268,7 @@ export default function App() {
                 onQuickSearch={handleQuickSearch}
                 onQuickDiscover={handleQuickDiscover}
                 onRefreshRecommendations={store.refreshHomeRecommendations}
+                onLoadMoreRecommendations={store.loadMoreHomeRecommendations}
                 onAdd={store.addToSelection}
                 onRemove={store.removeFromSelection}
                 onTogglePlanned={store.togglePlannedMovie}
@@ -305,6 +371,7 @@ export default function App() {
               <FinalSelectionView
                 lang={lang}
                 activeList={store.activeList}
+                creatorName={creatorDisplayName}
                 movieUserStates={store.movieUserStates}
                 userRatingMap={store.userRatingMap}
                 onSelectWinner={store.setFinalWinnerId}
@@ -427,6 +494,17 @@ export default function App() {
         tone={confirmDialogCopy?.tone}
         onConfirm={store.confirmPendingAction}
         onCancel={store.cancelPendingAction}
+      />
+
+      <SharedRankingModal
+        isOpen={sharedModalOpen}
+        lang={lang}
+        snapshot={sharedSnapshot}
+        loading={sharedLoading}
+        error={sharedError}
+        onClose={handleCloseSharedModal}
+        onSaveAsWatchlist={handleSaveSharedAsWatchlist}
+        onOpenDetails={store.setDetailMovieId}
       />
 
       {/* Theme-aware Toast Feedback */}

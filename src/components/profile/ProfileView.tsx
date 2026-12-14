@@ -572,13 +572,13 @@ export function ProfileView({
               <div className="cp-inset rounded-xl p-4 space-y-3">
                 <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)]">
                   <Crop className="h-4 w-4 text-[var(--accent)]" />
-                  <span>Square Avatar Crop</span>
+                  <span>{lang === 'uz' ? 'Kvadrat rasm qirqish' : 'Square Avatar Crop'}</span>
                 </div>
                 <div className="flex flex-wrap items-center gap-4">
                   <div className="h-28 w-28 overflow-hidden rounded-xl border border-[var(--accent)] bg-black">
                     <img
                       src={rawCropImage}
-                      alt="Crop preview"
+                      alt={lang === 'uz' ? 'Qirqish namoyishi' : 'Crop preview'}
                       style={{ transform: `scale(${cropZoom})` }}
                       className="h-full w-full object-cover"
                     />
@@ -600,7 +600,7 @@ export function ProfileView({
                         className="cp-accent-btn rounded-lg px-3 py-1.5 text-xs font-semibold"
                       >
                         <Check className="inline h-3.5 w-3.5 mr-1" />
-                        Apply Crop
+                        {lang === 'uz' ? 'Qirqishni qo‘llash' : 'Apply Crop'}
                       </button>
                       <button
                         type="button"
@@ -773,7 +773,10 @@ export function ProfileView({
                     <div className="min-w-0">
                       <p className="truncate font-semibold text-[var(--text-primary)]">{d.listName}</p>
                       <p className="truncate text-[var(--text-secondary)]">
-                        {d.winnerTitle || `${d.rankedIds.length} ranked`}
+                        {d.winnerTitle ||
+                          (lang === 'uz'
+                            ? `${d.rankedIds.length} ta saralangan`
+                            : `${d.rankedIds.length} ranked`)}
                       </p>
                     </div>
                     <Trophy className="h-4 w-4 shrink-0 text-[var(--accent)]" />
@@ -1065,8 +1068,14 @@ export function ProfileView({
                       </span>
                     </div>
                     <p className="text-xs text-[var(--text-secondary)]">
-                      {d.winnerTitle ? `Winner: ${d.winnerTitle}` : ''} · {d.rankedIds.length} ranked ·{' '}
-                      {d.totalPicksDone} picks
+                      {d.winnerTitle
+                        ? lang === 'uz'
+                          ? `G'olib: ${d.winnerTitle} · `
+                          : `Winner: ${d.winnerTitle} · `
+                        : ''}
+                      {lang === 'uz'
+                        ? `${d.rankedIds.length} ta saralangan · ${d.totalPicksDone} ta tanlov`
+                        : `${d.rankedIds.length} ranked · ${d.totalPicksDone} picks`}
                     </p>
                   </div>
                   <span className="font-mono-num text-xs text-[var(--text-muted)]">
@@ -1418,7 +1427,15 @@ export function ProfileView({
                         }`}
                       >
                         {p.operational ? <CheckCircle2 className="h-3.5 w-3.5" /> : <XCircle className="h-3.5 w-3.5" />}
-                        <span>{p.operational ? 'Active' : 'Standby'}</span>
+                        <span>
+                          {p.operational
+                            ? lang === 'uz'
+                              ? 'Faol'
+                              : 'Active'
+                            : lang === 'uz'
+                            ? 'Kutish'
+                            : 'Standby'}
+                        </span>
                       </span>
                     </div>
                     <p className="text-xs text-[var(--text-secondary)]">{p.note}</p>

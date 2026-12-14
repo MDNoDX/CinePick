@@ -1,15 +1,32 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <defs>
-    <linearGradient id="cpGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#7354ff" />
-      <stop offset="50%" stop-color="#e85e92" />
-      <stop offset="100%" stop-color="#eb603c" />
+    <linearGradient id="cpEmblemGrad" x1="10%" y1="10%" x2="90%" y2="90%">
+      <stop offset="0%" stop-color="#F5B84B" />
+      <stop offset="55%" stop-color="#E8823A" />
+      <stop offset="100%" stop-color="#D64C66" />
+    </linearGradient>
+    <linearGradient id="cpPrismGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFF6E3" />
+      <stop offset="100%" stop-color="#F7C266" />
     </linearGradient>
   </defs>
-  <rect width="512" height="512" rx="112" fill="#0c0c10" />
-  <path
-    d="M 340 140 C 270 90, 160 120, 130 200 C 100 280, 150 390, 240 400 C 310 408, 370 350, 370 350 L 320 300 C 320 300, 280 340, 230 330 C 180 320, 160 260, 180 220 C 200 180, 270 165, 310 190 Z"
-    fill="url(#cpGrad)"
+  <rect width="512" height="512" rx="124" fill="#111016" />
+  <rect
+    x="28"
+    y="28"
+    width="456"
+    height="456"
+    rx="102"
+    fill="none"
+    stroke="url(#cpEmblemGrad)"
+    stroke-width="22"
   />
-  <polygon points="330,195 385,245 330,295" fill="#faf7f1" />
+  <path
+    d="M332 154A131 131 0 1 0 332 358"
+    fill="none"
+    stroke="url(#cpEmblemGrad)"
+    stroke-width="52"
+    stroke-linecap="round"
+  />
+  <path d="M240 182L356 256L240 330V182Z" fill="url(#cpPrismGrad)" />
 </svg>
