@@ -14,6 +14,8 @@ export interface OutboxEntry {
   payload: unknown;
   createdAt: string;
   attempts: number;
+  /** Firebase uid of the account that queued the mutation. */
+  ownerUid?: string;
 }
 
 export type OutboxStorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
@@ -69,7 +71,8 @@ export function enqueueOutboxMutation(
   kind: OutboxMutationKind,
   dedupeKey: string,
   payload: unknown,
-  storage?: OutboxStorageLike
+  storage?: OutboxStorageLike,
+  ownerUid?: string
 ): OutboxEntry[] {
   const current = loadOutbox(storage);
   let filtered = current;
@@ -104,6 +107,7 @@ export function enqueueOutboxMutation(
     payload,
     createdAt: new Date().toISOString(),
     attempts: 0,
+    ...(ownerUid ? { ownerUid } : {}),
   };
 
   const next = [...filtered, nextEntry].slice(-MAX_OUTBOX_ENTRIES);
@@ -115,9 +119,13 @@ export type OutboxExecutors = Record<OutboxMutationKind, (payload: unknown) => P
 
 export async function replaySyncOutbox(
   executors: OutboxExecutors,
-  storage?: OutboxStorageLike
+  storage?: OutboxStorageLike,
+  ownerUid?: string
 ): Promise<{ syncedCount: number; remainingCount: number }> {
-  const queue = loadOutbox(storage);
+  // Never replay another account's queued writes: entries owned by someone else are dropped.
+  const queue = loadOutbox(storage).filter(
+    (entry) => !ownerUid || !entry.ownerUid || entry.ownerUid === ownerUid
+  );
   if (queue.length === 0) {
     return { syncedCount: 0, remainingCount: 0 };
   }

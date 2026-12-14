@@ -61,7 +61,7 @@ export function SharedRankingModal({
       role="dialog"
       aria-modal="true"
       aria-label={snapshot?.title || t.sharedModal.eyebrow}
-      className="fixed inset-0 z-[110] flex items-end justify-center bg-black/70 p-0 backdrop-blur-sm sm:items-center sm:p-4"
+      className="fixed inset-0 z-(--z-modal-top) flex items-end justify-center bg-black/70 p-0 backdrop-blur-sm sm:items-center sm:p-4"
       onClick={onClose}
     >
       <div

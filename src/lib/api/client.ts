@@ -30,11 +30,19 @@ import type {
 } from '../../types/movie';
 import { authFetch, getAuthHeaders } from '../firebase';
 
+/** Error carrying the HTTP status, so callers can tell client errors (4xx) from transient ones. */
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
+
 async function handleResponse<T>(res: Response): Promise<T> {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const msg = typeof data?.error === 'string' ? data.error : `Server error (${res.status})`;
-    throw new Error(msg);
+    throw new ApiError(msg, res.status);
   }
   return data as T;
 }

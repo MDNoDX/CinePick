@@ -1232,3 +1232,32 @@ test('getHomeRecommendations honors negative signals, excludes shown IDs strictl
 });
 
 
+
+test('syncOutbox replays only the signed-in owner entries and drops others', async () => {
+  const mem = new Map<string, string>();
+  const store: OutboxStorageLike = {
+    getItem: (k) => mem.get(k) ?? null,
+    setItem: (k, v) => void mem.set(k, v),
+    removeItem: (k) => void mem.delete(k),
+  };
+  enqueueOutboxMutation('settings', 'settings', { a: 1 }, store, 'user-a');
+  enqueueOutboxMutation('movie-state', 'm1', { id: 'm1' }, store, 'user-b');
+  const seen: unknown[] = [];
+  const exec = async (p: unknown) => void seen.push(p);
+  const res = await replaySyncOutbox(
+    {
+      settings: exec,
+      'movie-state': exec,
+      'upsert-list': exec,
+      'delete-list': exec,
+      'remove-list-item': exec,
+      'duel-session': exec,
+      'duel-taste': exec,
+    },
+    store,
+    'user-a'
+  );
+  assert.equal(res.syncedCount, 1);
+  assert.deepEqual(seen, [{ a: 1 }]);
+  assert.equal(loadOutbox(store).length, 0);
+});

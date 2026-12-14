@@ -60,6 +60,7 @@ import {
   savePersistedState,
 } from '../lib/storage/persistence';
 import {
+  clearOutbox,
   enqueueOutboxMutation,
   loadOutbox,
   type OutboxMutationKind,
@@ -266,16 +267,22 @@ export function useCinePickStore() {
 
   const runCloudMutation = useCallback(
     (kind: OutboxMutationKind, dedupeKey: string, payload: unknown, executor: () => Promise<unknown>) => {
-      if (!authUserRef.current) return;
-      void executor().catch(() => {
-        enqueueOutboxMutation(kind, dedupeKey, payload);
+      const owner = authUserRef.current;
+      if (!owner) return;
+      void executor().catch((err: unknown) => {
+        // Client errors (auth, validation, conflict) will not succeed on retry.
+        const status = (err as { status?: number })?.status;
+        if (typeof status === 'number' && status >= 400 && status < 500) return;
+        if (authUserRef.current?.uid !== owner.uid) return;
+        enqueueOutboxMutation(kind, dedupeKey, payload, undefined, owner.uid);
       });
     },
     []
   );
 
   const replayPendingOutbox = useCallback(async () => {
-    if (!authUserRef.current || outboxReplayLockRef.current) return;
+    const owner = authUserRef.current;
+    if (!owner || outboxReplayLockRef.current) return;
     if (loadOutbox().length === 0) return;
     outboxReplayLockRef.current = true;
     try {
@@ -303,7 +310,7 @@ export function useCinePickStore() {
         'duel-taste': async (payload) => {
           await recordCloudDuelTasteApi(payload as DuelTasteEvent);
         },
-      });
+      }, undefined, owner.uid);
       if (syncedCount > 0) {
         const msg = COPY[stateRef.current.language].profile.queuedSyncToast.replace(
           '{count}',
@@ -419,6 +426,7 @@ export function useCinePickStore() {
 
   const signOutAccount = useCallback(async () => {
     try {
+      clearOutbox();
       await logOut();
       pushToast(stateRef.current.language === 'uz' ? 'Hisobdan chiqdingiz' : 'Signed out', 'info');
     } catch {

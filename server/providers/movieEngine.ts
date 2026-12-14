@@ -69,6 +69,7 @@ import {
   lookupImdbSummaryById,
 } from './imdbSuggest.ts';
 import { fetchOmdbSupplemental, getOmdbHealth } from './omdb.ts';
+import { allowUnofficialSources } from '../lib/sourcePolicy.ts';
 import { fetchRottenTomatoesRatings, getRottenTomatoesHealth } from './rottenTomatoes.ts';
 import {
   discoverTmdbByTraits,
@@ -1334,7 +1335,12 @@ export async function enrichMoviesBatch(
     mediaType?: MovieSummary['mediaType'] | null;
   }>
 ): Promise<Record<string, MovieBatchEnrichmentPatch>> {
-  const capped = items.slice(0, 24);
+  // Only canonical IMDb ids may key the shared cache; client-chosen ids never do.
+  const IMDB_ID_RE = /^tt\d{5,10}$/;
+  const capped = items.slice(0, 24).map((item) => ({
+    ...item,
+    imdbId: item.imdbId && IMDB_ID_RE.test(item.imdbId.trim()) ? item.imdbId.trim() : null,
+  }));
   if (capped.length === 0) return {};
 
   const cacheKeys = capped.map((item) => getEnrichmentCacheKey(item));
@@ -1350,6 +1356,9 @@ export async function enrichMoviesBatch(
         const dbPatch = dbHits.get(key);
 
         const ratingsMap = new Map<string, Rating>();
+        // Ratings found by a title search (client-supplied title) are returned but never persisted.
+        const titleDerived = new Set<string>();
+        let titleDerivedSentiment = false;
         const addRatings = (list: Rating[] | undefined) => {
           for (const r of list || []) {
             if (!r?.isAvailable) continue;
@@ -1405,8 +1414,8 @@ export async function enrichMoviesBatch(
             })
               .then((list) => {
                 if (list.length > 0) {
+                  for (const r of list) if (!ratingsMap.has(r.providerId)) titleDerived.add(r.providerId);
                   addRatings(list);
-                  fetchedLive = true;
                 }
               })
               .catch(() => {})
@@ -1418,8 +1427,29 @@ export async function enrichMoviesBatch(
             lookupMetacriticByTitle(item.title, item.mediaType ?? null, item.releaseYear ?? null)
               .then((mc) => {
                 if (mc.ratings.length > 0) {
+                  for (const r of mc.ratings) if (!ratingsMap.has(r.providerId)) titleDerived.add(r.providerId);
                   addRatings(mc.ratings);
-                  if (!reviewSentiment && mc.sentiment) reviewSentiment = mc.sentiment;
+                  if (!reviewSentiment && mc.sentiment) {
+                    reviewSentiment = mc.sentiment;
+                    titleDerivedSentiment = true;
+                  }
+                }
+              })
+              .catch(() => {})
+          );
+        }
+
+        if ((missingRt || missingMc) && item.imdbId && !allowUnofficialSources()) {
+          jobs.push(
+            fetchOmdbSupplemental(item.imdbId)
+              .then((omdb) => {
+                const found = omdb.ratings.filter(
+                  (r) =>
+                    r.isAvailable &&
+                    (r.providerId === 'rotten_tomatoes_critics' || r.providerId === 'metacritic_omdb')
+                );
+                if (found.length > 0) {
+                  addRatings(found);
                   fetchedLive = true;
                 }
               })
@@ -1484,14 +1514,14 @@ export async function enrichMoviesBatch(
           };
           patchMap[item.id] = patch;
 
-          if (fetchedLive) {
+          if (fetchedLive && item.imdbId) {
             toSave.push({
               cacheKey: key,
-              imdbId: item.imdbId ?? null,
-              ratings: mergedRatings,
+              imdbId: item.imdbId,
+              ratings: mergedRatings.filter((r) => !titleDerived.has(r.providerId)),
               boxOfficeAmount,
               budgetAmount,
-              reviewSentiment,
+              reviewSentiment: titleDerivedSentiment ? null : reviewSentiment,
               awards,
               runtime,
               genres,
