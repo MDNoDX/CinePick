@@ -2,6 +2,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowDown,
   ArrowLeft,
+  Check,
   ArrowRight,
   ArrowUp,
   Award,
@@ -445,7 +446,7 @@ export function SwipeDeckView({
           duration: reduceMotion ? 0 : 0.08,
           ease: 'easeOut',
         }}
-        className={`cp-surface cp-card-glow group relative flex cursor-pointer select-none flex-col justify-between overflow-hidden rounded-2xl p-3.5 sm:p-4 transition-colors duration-75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+        className={`cp-surface cp-card-glow group relative flex cursor-pointer select-none flex-col justify-between overflow-hidden rounded-2xl p-2 sm:p-4 transition-colors duration-75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
           isChosen
             ? 'border-[var(--accent)] ring-1 ring-[var(--accent)] shadow-2xl'
             : 'hover:border-[var(--accent)]'
@@ -462,7 +463,7 @@ export function SwipeDeckView({
                 side === 'left' ? 'right-4' : 'left-4'
               }`}
             >
-              {t.swipe.chosenBadge} ✓
+              <span className="inline-flex items-center gap-1"><Check className="h-3.5 w-3.5" aria-hidden="true" />{t.swipe.chosenBadge}</span>
             </motion.div>
           )}
         </AnimatePresence>
@@ -477,7 +478,7 @@ export function SwipeDeckView({
               title={movie.title}
               variant="poster"
               preferredWidth={500}
-              sizes="(max-width: 640px) 84vw, 320px"
+              sizes="(max-width: 640px) 46vw, 320px"
               priority={true}
               className="w-full"
             />
@@ -508,7 +509,7 @@ export function SwipeDeckView({
           {/* Essential Metadata Below Poster */}
           <div className="space-y-2 px-0.5">
             <div>
-              <h2 className="font-display text-lg font-bold leading-snug text-[var(--text-primary)] line-clamp-2">
+              <h2 className="font-display text-[15px] font-bold leading-snug text-[var(--text-primary)] line-clamp-2 sm:text-lg">
                 {movie.title}
               </h2>
               {movie.originalTitle && movie.originalTitle !== movie.title && (
@@ -517,29 +518,28 @@ export function SwipeDeckView({
             </div>
 
             {scoreParts.length > 0 && (
-              <p className="font-mono-num flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-semibold text-[var(--accent)]">
-                <Star className="h-3.5 w-3.5 fill-[var(--accent)] text-[var(--accent)] shrink-0" />
+              <p className="font-mono-num flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-semibold text-[var(--text-secondary)]">
                 <span>{scoreParts.join(' · ')}</span>
               </p>
             )}
 
-            {meta && <p className="text-xs leading-relaxed text-[var(--text-secondary)]">{meta}</p>}
+            {meta && <p className="hidden text-xs leading-relaxed text-[var(--text-secondary)] sm:block">{meta}</p>}
 
             {awardsText && (
-              <p className="flex items-start gap-1.5 text-xs leading-snug text-[var(--accent)]">
+              <p className="hidden items-start gap-1.5 text-xs leading-snug text-[var(--accent)] sm:flex">
                 <Award className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                 <span className="line-clamp-2">{awardsText}</span>
               </p>
             )}
 
             {movie.directorName && (
-              <p className="truncate text-xs text-[var(--text-muted)]">
+              <p className="hidden truncate text-xs text-[var(--text-muted)] sm:block">
                 {t.detail.director}: <span className="text-[var(--text-primary)]">{movie.directorName}</span>
               </p>
             )}
 
             {(movie.budgetAmount || movie.boxOfficeAmount || movie.budgetUndisclosed) && (
-              <div className="cp-inset flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg px-2.5 py-1.5 text-xs">
+              <div className="cp-inset hidden flex-wrap items-center gap-x-3 gap-y-1 rounded-lg px-2.5 py-1.5 text-xs sm:flex">
                 {(movie.budgetAmount || movie.budgetUndisclosed) && (
                   <span className="font-mono-num text-[var(--text-secondary)]">
                     {t.common.budgetLabel}:{' '}
@@ -899,7 +899,7 @@ export function SwipeDeckView({
               }
             }}
           >
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5">
+            <div className="grid grid-cols-2 gap-2.5 sm:gap-5">
               {renderDuelCard(leftMovie, 'left')}
               {renderDuelCard(rightMovie, 'right')}
             </div>

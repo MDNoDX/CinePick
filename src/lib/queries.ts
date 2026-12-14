@@ -36,6 +36,8 @@ export const queryKeys = {
   health: () => ['systemHealth'] as const,
   genres: () => ['genres'] as const,
   runtimeBounds: () => ['runtimeBounds'] as const,
+  discover: (lang: AppLanguage, filters: object) => ['discover', lang, filters] as const,
+  suggest: (q: string, mediaType: string) => ['suggest', q, mediaType] as const,
 };
 
 export function fetchMovieDetailQueryFn(

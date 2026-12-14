@@ -13,7 +13,9 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { queryKeys } from '../lib/queries';
 import {
   discoverMoviesApi,
   fetchGenresApi,
@@ -33,7 +35,6 @@ import type {
   RuntimeBoundsInfo,
   WatchStatus,
 } from '../types/movie';
-import { ImdbLogoIcon, RtCertifiedFreshIcon } from './common/StudioRatingBadges';
 import { StyledSelect } from './common/StyledSelect';
 import { TargetListBar } from './common/TargetListBar';
 import { MovieArtwork } from './movie/MovieArtwork';
@@ -228,12 +229,14 @@ export function SearchView({
 
   // Curated Discovery & Filters state
   const [filters, setFilters] = useState<DiscoverFilters>(initialFromUrl.filters);
-  const [genres, setGenres] = useState<Genre[]>([]);
-  const [runtimeBounds, setRuntimeBounds] = useState<RuntimeBoundsInfo>(DEFAULT_RUNTIME_BOUNDS);
-  const [discoverMovies, setDiscoverMovies] = useState<MovieSummary[]>([]);
-  const [discoverTotalPages, setDiscoverTotalPages] = useState(1);
-  const [discoverLoading, setDiscoverLoading] = useState(true);
-  const [discoverLoadingMore, setDiscoverLoadingMore] = useState(false);
+  const genresQuery = useQuery({ queryKey: queryKeys.genres(), queryFn: fetchGenresApi, staleTime: 24 * 3600e3 });
+  const runtimeQuery = useQuery({
+    queryKey: queryKeys.runtimeBounds(),
+    queryFn: fetchRuntimeBoundsApi,
+    staleTime: 24 * 3600e3,
+  });
+  const genres: Genre[] = genresQuery.data ?? [];
+  const runtimeBounds: RuntimeBoundsInfo = runtimeQuery.data ?? DEFAULT_RUNTIME_BOUNDS;
   const [showFilters, setShowFilters] = useState(false);
   const [showGenresDrawer, setShowGenresDrawer] = useState(false);
 
@@ -312,10 +315,6 @@ export function SearchView({
     setFilters((prev) => ({ ...prev, ...mapped, page: 1 }));
   }, [initialCategory]);
 
-  useEffect(() => {
-    fetchGenresApi().then(setGenres).catch(() => {});
-    fetchRuntimeBoundsApi().then(setRuntimeBounds).catch(() => {});
-  }, []);
 
   // Sync active filters & search query to URL parameters cleanly
   useEffect(() => {
@@ -377,35 +376,35 @@ export function SearchView({
     };
   }, [query, activeMediaType, onRememberMovies]);
 
-  // Curated Discovery loader (replaces page=1 or appends page > 1)
+  // Discovery: one infinite query per filter set; previous results stay visible while a new set loads.
+  const { page: _ignoredPage, ...discoverKeyFilters } = filters;
+  const discoverQuery = useInfiniteQuery({
+    queryKey: queryKeys.discover(lang, discoverKeyFilters),
+    enabled: query.trim().length === 0,
+    initialPageParam: 1,
+    queryFn: ({ pageParam, signal }) => discoverMoviesApi({ ...filters, page: pageParam }, signal, lang),
+    getNextPageParam: (last, all) => (all.length < Math.min(last.totalPages || 1, 20) ? all.length + 1 : undefined),
+    placeholderData: keepPreviousData,
+  });
+  const discoverMovies = useMemo(() => {
+    const seen = new Set<string>();
+    const out: MovieSummary[] = [];
+    for (const pg of discoverQuery.data?.pages ?? []) {
+      for (const m of pg.results) {
+        if (!seen.has(m.id)) {
+          seen.add(m.id);
+          out.push(m);
+        }
+      }
+    }
+    return out;
+  }, [discoverQuery.data]);
+  const discoverLoading = discoverQuery.isPending;
+  const discoverLoadingMore = discoverQuery.isFetchingNextPage;
   useEffect(() => {
-    if (query.trim().length > 0) return;
-
-    const controller = new AbortController();
-    const isAppend = (filters.page ?? 1) > 1;
-    if (isAppend) setDiscoverLoadingMore(true);
-    else setDiscoverLoading(true);
-
-    discoverMoviesApi(filters, controller.signal, lang)
-      .then((res) => {
-        setDiscoverTotalPages(res.totalPages || 1);
-        setDiscoverMovies((prev) => {
-          if (!isAppend) return res.results;
-          const seen = new Set(prev.map((m) => m.id));
-          return [...prev, ...res.results.filter((m) => !seen.has(m.id))];
-        });
-        onRememberMovies?.(res.results);
-      })
-      .catch((err) => {
-        if ((err as Error).name === 'AbortError') return;
-      })
-      .finally(() => {
-        setDiscoverLoading(false);
-        setDiscoverLoadingMore(false);
-      });
-
-    return () => controller.abort();
-  }, [filters, lang, query, onRememberMovies]);
+    const pages = discoverQuery.data?.pages;
+    if (pages && pages.length > 0) onRememberMovies?.(pages[pages.length - 1].results);
+  }, [discoverQuery.data, onRememberMovies]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -563,21 +562,10 @@ export function SearchView({
                 }
                 className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
                   active
-                    ? 'cp-accent-btn shadow-sm'
+                    ? 'cp-selected'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)]'
                 }`}
               >
-                {ck === 'top_rated' && <Star className="h-3.5 w-3.5 text-[#F5C518] fill-[#F5C518]" />}
-                {ck === 'imdb_top_100' && <ImdbLogoIcon className="h-3 w-6 inline-block" />}
-                {ck === 'metascore_top_100' && (
-                  <span className="flex h-3.5 w-3.5 items-center justify-center rounded-[2px] bg-[#00CE7A] text-xs font-black text-black">
-                    M
-                  </span>
-                )}
-                {ck === 'rotten_tomatoes' && <RtCertifiedFreshIcon className="h-3.5 w-3.5 inline-block" />}
-                {ck === 'box_office_top_100' && (
-                  <span className="font-mono text-xs font-bold text-emerald-400">$</span>
-                )}
                 <span>{t.discover.categories[ck]}</span>
               </button>
             );
@@ -848,7 +836,7 @@ export function SearchView({
                   : 'cp-surface text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
               }`}
             >
-              <span>🎭 {lang === 'uz' ? 'Janrlar' : 'Genres'}</span>
+              <span>{lang === 'uz' ? 'Janrlar' : 'Genres'}</span>
               {selectedGenreIds.length > 0 && (
                 <span className="flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--accent)] px-1 text-xs font-bold text-[var(--accent-ink)]">
                   {selectedGenreIds.length}
@@ -1188,7 +1176,7 @@ export function SearchView({
                     <MovieChartRow
                       key={movie.id}
                       movie={movie}
-                      rank={(filters.page ? (filters.page - 1) * 20 : 0) + idx + 1}
+                      rank={idx + 1}
                       chartCategory={filters.category}
                       lang={lang}
                       lists={lists}
@@ -1235,17 +1223,12 @@ export function SearchView({
                 </div>
               )}
 
-              {(filters.page ?? 1) < discoverTotalPages && (
+              {discoverQuery.hasNextPage && (
                 <div className="flex justify-center">
                   <button
                     type="button"
                     disabled={discoverLoadingMore}
-                    onClick={() =>
-                      setFilters((prev) => ({
-                        ...prev,
-                        page: (prev.page ?? 1) + 1,
-                      }))
-                    }
+                    onClick={() => void discoverQuery.fetchNextPage()}
                     className="cp-surface inline-flex min-h-[42px] items-center gap-2 rounded-xl px-6 py-2 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--accent)] disabled:opacity-50"
                   >
                     {discoverLoadingMore && <Loader2 className="h-4 w-4 animate-spin text-[var(--accent)]" />}

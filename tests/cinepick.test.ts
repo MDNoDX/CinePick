@@ -746,11 +746,11 @@ test('formatRatingStrip includes M score alongside IMDb and RT in expected order
 
   assert.deepEqual(
     formatRatingStrip({ personalRating: null, movie, lang: 'en' }),
-    ['IMDb 8.7', 'RT 73%', 'M 74']
+    ['IMDb 8.7', 'RT 73%', 'Metascore 74']
   );
   assert.deepEqual(
     formatRatingStrip({ personalRating: 9.0, movie, lang: 'uz' }),
-    ['Shaxsiy 9.0', 'IMDb 8.7', 'RT 73%', 'M 74']
+    ['Shaxsiy 9.0', 'IMDb 8.7', 'RT 73%', 'Metascore 74']
   );
 });
 
@@ -959,4 +959,13 @@ test('cachedProviderLoad dedupes, caches valid payloads and skips invalid ones w
   await loadBad();
   await loadBad();
   assert.equal(badCalls, 2);
+});
+
+test('cleanGenreLabel normalizes Wikidata genre labels', async () => {
+  const { cleanGenreLabel } = await import('../server/providers/wikidata.ts');
+  assert.equal(cleanGenreLabel('crime television series'), 'Crime');
+  assert.equal(cleanGenreLabel('drama film'), 'Drama');
+  assert.equal(cleanGenreLabel('black comedy television series'), 'Black comedy');
+  assert.equal(cleanGenreLabel('science fiction film'), 'Science fiction');
+  assert.equal(cleanGenreLabel(undefined), 'Film');
 });

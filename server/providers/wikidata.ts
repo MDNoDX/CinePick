@@ -73,6 +73,18 @@ const WIKIDATA_CURATED_DISCOVERY_IDS: Record<string, string[]> = {
   animation: ['Q152706', 'Q1048408', 'Q21574074', 'Q223209', 'Q21188749', 'Q185658'],
 };
 
+/** "crime television series" / "drama film" -> "Crime" / "Drama". */
+export function cleanGenreLabel(label: string | undefined): string {
+  if (!label) return 'Film';
+  const core = label
+    .replace(/\b(television|tv)\s+(series|program(me)?|drama)\b/gi, '')
+    .replace(/\b(feature\s+)?film\b/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const base = core || label;
+  return base.charAt(0).toUpperCase() + base.slice(1);
+}
+
 export function getWikidataHealth() {
   return {
     id: 'wikidata' as const,
@@ -426,7 +438,7 @@ async function hydrateWikidataSummaries(
       const genreIds = getClaimEntityIds(ent, 'P136').slice(0, 3);
       const genres: Genre[] = genreIds.map((gid, idx) => ({
         id: idx + 1,
-        name: labelsMap.get(gid) || 'Film',
+        name: cleanGenreLabel(labelsMap.get(gid)),
       }));
       const langId = getClaimEntityIds(ent, 'P364')[0];
       const langLabel = langId ? labelsMap.get(langId) || 'en' : 'en';
@@ -631,7 +643,7 @@ export async function getWikidataMovieDetails(
 
     const genres: Genre[] = genreIds.map((gid, i) => ({
       id: i + 1,
-      name: labels.get(gid) || 'Film',
+      name: cleanGenreLabel(labels.get(gid)),
     }));
     const ratings = extractWikidataRatings(ent, imdbId);
 

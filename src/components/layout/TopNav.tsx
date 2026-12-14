@@ -160,7 +160,7 @@ export function TopNav({
                     : "Enter Fullscreen (F)"
                 }
                 aria-label="Toggle Fullscreen"
-                className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition-colors ${
+                className={`hidden h-10 w-10 items-center justify-center rounded-xl border transition-colors md:inline-flex ${
                   isFullscreen || fitView
                     ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)] shadow-sm'
                     : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'

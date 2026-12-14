@@ -12,7 +12,9 @@ export function StyledSelect({
   ...rest
 }: StyledSelectProps) {
   return (
-    <div className={`relative inline-flex items-center ${wrapperClassName}`}>
+    <div
+      className={`relative items-center ${/\b(hidden|flex|block|inline-flex)\b/.test(wrapperClassName) ? '' : 'inline-flex'} ${wrapperClassName}`}
+    >
       <select
         {...rest}
         className={`appearance-none ${className} !pl-3.5 !pr-11`}

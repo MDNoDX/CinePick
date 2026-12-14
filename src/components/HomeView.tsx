@@ -94,7 +94,8 @@ export function HomeView({
   const [activeIdx, setActiveIdx] = useState(-1);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const isColdStart = homeRecommendations.some((r) => r.isStarterFallback);
+  const isColdStart =
+    homeRecommendations.length === 0 || homeRecommendations.some((r) => r.isStarterFallback);
 
   const quickShortcuts = [
     { id: 'trending', label: t.discover.categories.trending },

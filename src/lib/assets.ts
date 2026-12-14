@@ -157,7 +157,7 @@ export function formatRatingStrip(params: {
   }
   const mc = getMetacriticRating(params.movie);
   if (mc && mc.value !== null) {
-    parts.push(`M ${Math.round(mc.value)}`);
+    parts.push(`Metascore ${Math.round(mc.value)}`);
   }
   return parts;
 }

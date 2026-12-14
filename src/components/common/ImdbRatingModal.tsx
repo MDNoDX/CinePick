@@ -76,34 +76,8 @@ export function ImdbRatingModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="cp-surface-solid relative w-full max-w-md rounded-2xl border border-[var(--border-strong)] px-6 pb-6 pt-12 text-center shadow-[0_28px_80px_-18px_rgba(0,0,0,0.78)]"
+        className="cp-surface-solid relative w-full max-w-md rounded-2xl border border-[var(--border-strong)] px-6 pb-6 pt-6 text-center shadow-[0_28px_80px_-18px_rgba(0,0,0,0.78)]"
       >
-        {/* Top perched IMDb-style hero star with live score */}
-        <div className="pointer-events-none absolute -top-11 left-1/2 -translate-x-1/2">
-          <div className="relative flex h-20 w-20 items-center justify-center transition-transform duration-150">
-            <svg
-              viewBox="0 0 24 24"
-              className="h-20 w-20 drop-shadow-[0_10px_22px_rgba(232,155,60,0.42)] transition-transform duration-150"
-              style={{ transform: hoverStar !== null ? 'scale(1.08)' : 'scale(1)' }}
-            >
-              <path
-                d="M12 1.8l3.09 6.26 6.91 1-5 4.87 1.18 6.88L12 17.56l-6.18 3.25L7 13.93 2 9.06l6.91-1L12 1.8z"
-                fill={displayScore !== null ? 'var(--accent)' : '#3b4f7a'}
-                stroke="rgba(255,255,255,0.22)"
-                strokeWidth="0.6"
-                strokeLinejoin="round"
-              />
-            </svg>
-            <span
-              className={`font-mono-num absolute inset-0 flex items-center justify-center pt-1 text-lg font-extrabold tracking-tight ${
-                displayScore !== null ? 'text-[var(--accent-ink)]' : 'text-white'
-              }`}
-            >
-              {formattedHero}
-            </span>
-          </div>
-        </div>
-
         <button
           type="button"
           onClick={onClose}
@@ -113,9 +87,7 @@ export function ImdbRatingModal({
           <X className="h-4 w-4" />
         </button>
 
-        <p className="text-xs font-bold uppercase tracking-[0.18em] text-[var(--accent)]">
-          {t.common.rateThis}
-        </p>
+        <p className="text-xs font-semibold text-[var(--accent)]">{t.common.rateThis}</p>
 
         <h3 className="mt-1.5 font-display text-lg font-bold leading-snug text-[var(--text-primary)] line-clamp-2">
           {title}
@@ -123,6 +95,15 @@ export function ImdbRatingModal({
             <span className="ml-1.5 text-sm font-normal text-[var(--text-muted)]">({releaseYear})</span>
           ) : null}
         </h3>
+
+        <p
+          className={`font-mono-num mt-4 text-5xl font-bold tracking-tight ${
+            displayScore !== null ? 'cp-grad-text' : 'text-[var(--text-muted)]'
+          }`}
+          aria-live="polite"
+        >
+          {formattedHero}
+        </p>
 
         {/* 10 Interactive Stars */}
         <div

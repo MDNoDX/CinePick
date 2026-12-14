@@ -278,9 +278,9 @@ export async function lookupMetacriticByTitle(
   mediaType?: MovieSummary['mediaType'] | null,
   year?: number | null
 ): Promise<{ ratings: Rating[]; sentiment: string | null }> {
+  if (!allowUnofficialSources()) return { ratings: [], sentiment: null };
   const clean = title.trim();
   if (!clean || clean.length < 2) {
-  if (!allowUnofficialSources()) return { ratings: [], sentiment: null };
     return { ratings: [], sentiment: null };
   }
 

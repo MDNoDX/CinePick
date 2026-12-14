@@ -132,9 +132,8 @@ export function DuelHubView({
       <section className="cp-surface space-y-3 rounded-2xl p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <p className="text-xs font-semibold text-[var(--accent)]">{t.mylist.eyebrow}</p>
-            <h2 className="font-display text-base font-semibold text-[var(--text-primary)]">
-              {t.mylist.title} ({lists.length})
+            <h2 className="font-display text-lg font-semibold text-[var(--text-primary)]">
+              {t.mylist.title} <span className="font-mono-num text-sm text-[var(--text-muted)]">{lists.length}</span>
             </h2>
           </div>
 

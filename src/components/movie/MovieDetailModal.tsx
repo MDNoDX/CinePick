@@ -500,7 +500,6 @@ export function MovieDetailModal({
                   <h3 className="font-display text-sm font-bold text-[var(--text-primary)]">
                     {t.detail.yourStarTitle}
                   </h3>
-                  <p className="text-xs text-[var(--text-secondary)]">{t.detail.yourStarHint}</p>
                 </div>
                 <button
                   type="button"
@@ -525,7 +524,27 @@ export function MovieDetailModal({
               </section>
 
               {/* Attributed Ratings & Full Breakdown */}
-              <section className="space-y-3">
+              <section className="flex flex-col gap-3">
+                {(() => {
+                  const missing = Array.from(
+                    new Set(
+                      movie.ratings
+                        .filter((r) => !r.isAvailable)
+                        .map((r) =>
+                          r.providerId.startsWith('rotten_tomatoes')
+                            ? 'Rotten Tomatoes'
+                            : r.providerId.startsWith('metacritic')
+                            ? 'Metacritic'
+                            : r.provider
+                        )
+                    )
+                  );
+                  return missing.length > 0 ? (
+                    <p className="order-last text-xs text-[var(--text-muted)]">
+                      {lang === 'uz' ? 'Mavjud emas' : 'Not available'}: {missing.join(', ')}
+                    </p>
+                  ) : null;
+                })()}
                 <h3 className="font-display text-sm font-semibold text-[var(--text-primary)]">
                   {t.detail.ratingsTitle}
                 </h3>
@@ -539,7 +558,7 @@ export function MovieDetailModal({
                       'metacritic_user',
                       'tmdb',
                     ];
-                    const ordered = [...movie.ratings].sort((a, b) => {
+                    const ordered = [...movie.ratings].filter((r) => r.isAvailable).sort((a, b) => {
                       const ia = order.indexOf(a.providerId);
                       const ib = order.indexOf(b.providerId);
                       return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
