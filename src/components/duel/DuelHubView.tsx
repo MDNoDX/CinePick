@@ -590,7 +590,13 @@ export function DuelHubView({
                 <div className="min-w-0">
                   <p className="truncate font-semibold text-[var(--text-primary)]">{rec.listName}</p>
                   <p className="truncate text-[var(--text-secondary)]">
-                    {rec.winnerTitle ? `Winner: ${rec.winnerTitle}` : `${rec.rankedIds.length} ranked`}
+                    {rec.winnerTitle
+                      ? lang === 'uz'
+                        ? `G'olib: ${rec.winnerTitle}`
+                        : `Winner: ${rec.winnerTitle}`
+                      : lang === 'uz'
+                      ? `${rec.rankedIds.length} ta saralangan`
+                      : `${rec.rankedIds.length} ranked`}
                   </p>
                 </div>
                 <span className="font-mono-num shrink-0 text-xs text-[var(--text-muted)]">

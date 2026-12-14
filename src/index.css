@@ -29,17 +29,17 @@
     --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
 
-    /* Warm Ivory & Cinema Amber Radiant Light Theme */
-    --bg-canvas: #faf7f1;
-    --bg-surface: rgba(255, 255, 255, 0.80);
+    /* Warm Ivory, Champagne Amber & Rose-Lavender Radiant Light Theme */
+    --bg-canvas: #faf6ef;
+    --bg-surface: rgba(255, 255, 255, 0.82);
     --bg-surface-solid: #ffffff;
-    --bg-inset: rgba(242, 236, 226, 0.85);
-    --border-subtle: rgba(208, 194, 173, 0.65);
-    --border-strong: #c9b89f;
+    --bg-inset: rgba(244, 237, 225, 0.88);
+    --border-subtle: rgba(206, 188, 165, 0.68);
+    --border-strong: #c4a67f;
 
-    --text-primary: #171614;
-    --text-secondary: #4d4942;
-    --text-muted: #7b7468;
+    --text-primary: #171513;
+    --text-secondary: #4a453e;
+    --text-muted: #766e62;
 
     --accent: #c27616;
     --accent-hover: #a66310;
@@ -60,29 +60,29 @@
     --glow-accent: 0 10px 30px -12px rgba(217, 120, 30, 0.55);
 
     --ambient-glow:
-      radial-gradient(ellipse 70% 52% at 8% -4%, rgba(232, 150, 44, 0.26) 0%, rgba(232, 150, 44, 0.08) 44%, transparent 76%),
-      radial-gradient(ellipse 60% 48% at 92% 6%, rgba(214, 96, 120, 0.16) 0%, rgba(214, 96, 120, 0.05) 44%, transparent 74%),
-      radial-gradient(ellipse 80% 60% at 60% 104%, rgba(140, 110, 210, 0.14) 0%, rgba(140, 110, 210, 0.04) 45%, transparent 74%),
-      #faf7f1;
+      radial-gradient(ellipse 86% 60% at 8% 0%, rgba(242, 166, 62, 0.34) 0%, rgba(242, 166, 62, 0.13) 42%, transparent 74%),
+      radial-gradient(ellipse 74% 56% at 92% 6%, rgba(220, 108, 122, 0.24) 0%, rgba(220, 108, 122, 0.08) 44%, transparent 74%),
+      radial-gradient(ellipse 84% 62% at 48% 98%, rgba(168, 128, 226, 0.18) 0%, rgba(168, 128, 226, 0.06) 46%, transparent 76%),
+      #faf6ef;
 
     --header-glass-bg:
-      linear-gradient(90deg, rgba(228, 148, 40, 0.16) 0%, rgba(250, 247, 241, 0.72) 45%, rgba(214, 112, 72, 0.13) 100%);
-    --header-glass-border: rgba(194, 118, 22, 0.22);
-    --surface-sheen: linear-gradient(180deg, rgba(228, 148, 40, 0.055) 0%, transparent 48%);
+      linear-gradient(90deg, rgba(242, 166, 62, 0.19) 0%, rgba(250, 246, 239, 0.78) 48%, rgba(220, 108, 122, 0.16) 100%);
+    --header-glass-border: rgba(194, 118, 22, 0.24);
+    --surface-sheen: linear-gradient(180deg, rgba(242, 166, 62, 0.075) 0%, transparent 52%);
 
     --hero-focal-glow:
-      radial-gradient(circle at 86% 14%, rgba(216, 134, 34, 0.18) 0%, rgba(216, 134, 34, 0.05) 46%, transparent 74%),
-      radial-gradient(circle at 10% 92%, rgba(194, 118, 22, 0.11) 0%, transparent 62%);
+      radial-gradient(circle at 86% 14%, rgba(236, 152, 48, 0.22) 0%, rgba(236, 152, 48, 0.07) 46%, transparent 74%),
+      radial-gradient(circle at 10% 92%, rgba(214, 104, 118, 0.14) 0%, transparent 62%);
   }
 
   html.dark {
-    /* Obsidian Cinema & Warm Cinema Amber Radiant Dark Theme */
+    /* Obsidian Cinema, Warm Amber & Deep Crimson-Violet Radiant Dark Theme */
     --bg-canvas: #09090d;
     --bg-surface: rgba(19, 19, 27, 0.76);
     --bg-surface-solid: #13131b;
     --bg-inset: rgba(27, 27, 37, 0.84);
     --border-subtle: rgba(54, 52, 68, 0.72);
-    --border-strong: rgba(232, 155, 60, 0.34);
+    --border-strong: rgba(232, 155, 60, 0.36);
 
     --text-primary: #f5f2eb;
     --text-secondary: #bbb5a9;
@@ -106,19 +106,19 @@
     --glow-accent: 0 12px 34px -12px rgba(236, 140, 60, 0.6);
 
     --ambient-glow:
-      radial-gradient(ellipse 70% 52% at 8% -4%, rgba(240, 160, 64, 0.30) 0%, rgba(240, 160, 64, 0.10) 40%, transparent 72%),
-      radial-gradient(ellipse 60% 48% at 92% 6%, rgba(216, 96, 126, 0.24) 0%, rgba(216, 96, 126, 0.07) 42%, transparent 72%),
-      radial-gradient(ellipse 80% 60% at 60% 104%, rgba(118, 84, 196, 0.24) 0%, rgba(118, 84, 196, 0.07) 44%, transparent 74%),
-      linear-gradient(180deg, #0b0a10 0%, #08080c 100%);
+      radial-gradient(ellipse 88% 64% at 10% 0%, rgba(238, 156, 58, 0.32) 0%, rgba(238, 156, 58, 0.12) 42%, transparent 74%),
+      radial-gradient(ellipse 76% 56% at 88% 12%, rgba(208, 86, 102, 0.24) 0%, rgba(208, 86, 102, 0.08) 40%, transparent 72%),
+      radial-gradient(ellipse 84% 62% at 52% 94%, rgba(120, 82, 184, 0.24) 0%, rgba(120, 82, 184, 0.08) 44%, transparent 74%),
+      #09090d;
 
     --header-glass-bg:
-      linear-gradient(90deg, rgba(232, 155, 60, 0.16) 0%, rgba(15, 14, 21, 0.72) 44%, rgba(192, 94, 54, 0.13) 100%);
-    --header-glass-border: rgba(232, 155, 60, 0.22);
-    --surface-sheen: linear-gradient(180deg, rgba(232, 155, 60, 0.065) 0%, transparent 50%);
+      linear-gradient(90deg, rgba(238, 156, 58, 0.18) 0%, rgba(15, 14, 21, 0.72) 45%, rgba(208, 86, 102, 0.14) 100%);
+    --header-glass-border: rgba(232, 155, 60, 0.24);
+    --surface-sheen: linear-gradient(180deg, rgba(232, 155, 60, 0.075) 0%, transparent 52%);
 
     --hero-focal-glow:
-      radial-gradient(circle at 88% 12%, rgba(232, 155, 60, 0.20) 0%, rgba(232, 155, 60, 0.06) 44%, transparent 72%),
-      radial-gradient(circle at 8% 90%, rgba(186, 98, 52, 0.14) 0%, transparent 60%);
+      radial-gradient(circle at 88% 12%, rgba(238, 156, 58, 0.22) 0%, rgba(238, 156, 58, 0.07) 44%, transparent 72%),
+      radial-gradient(circle at 8% 90%, rgba(208, 86, 102, 0.15) 0%, transparent 60%);
   }
 
   html {

@@ -1,11 +1,15 @@
 import React, { useState } from 'react';
-import { Award, Check, Info, Plus, Star } from 'lucide-react';
-import type { DiscoverFilters, MovieList, MovieSummary, MovieUserState } from '../../types/movie';
+import { Check, Info, Plus, Star } from 'lucide-react';
+import type {
+  BoxOfficeResearchMode,
+  DiscoverFilters,
+  MovieList,
+  MovieSummary,
+  MovieUserState,
+} from '../../types/movie';
 import {
-  formatLanguageLabel,
   formatMoneyCompact,
   formatRuntimeEn,
-  formatVoteCountCompact,
   getMetacriticRating,
   getMetacriticUserRating,
   getPrimaryRating,
@@ -18,7 +22,6 @@ import {
   MetascoreBadge,
   PopcornmeterBadge,
   RottenTomatoesCriticsBadge,
-  StudioRatingStrip,
 } from '../common/StudioRatingBadges';
 import { ImdbRatingModal } from '../common/ImdbRatingModal';
 import { MovieArtwork } from './MovieArtwork';
@@ -27,6 +30,7 @@ interface MovieChartRowProps {
   movie: MovieSummary;
   rank: number;
   chartCategory: DiscoverFilters['category'];
+  boxOfficeMode?: BoxOfficeResearchMode;
   lang: AppLanguage;
   lists: MovieList[];
   userState: MovieUserState | null;
@@ -43,8 +47,8 @@ export function MovieChartRow({
   movie,
   rank,
   chartCategory,
+  boxOfficeMode = 'worldwide',
   lang,
-  lists,
   userState,
   userRating,
   isSelected,
@@ -88,16 +92,43 @@ export function MovieChartRow({
       ? 'border-amber-600 bg-amber-600/15 text-amber-400'
       : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)]';
 
+  const boBreakdown = movie.boxOfficeBreakdown ?? null;
+
+  const budgetValue = boBreakdown?.budgetAmount ?? movie.budgetAmount ?? null;
   const budgetDisplay =
-    typeof movie.budgetAmount === 'number' && movie.budgetAmount > 0
-      ? formatMoneyCompact(movie.budgetAmount, lang)
-      : movie.budgetUndisclosed
+    typeof budgetValue === 'number' && budgetValue > 0
+      ? formatMoneyCompact(budgetValue, lang)
+      : movie.budgetUndisclosed || boBreakdown?.budgetUndisclosed
       ? t.common.undisclosed
       : null;
 
-  const boxOfficeDisplay =
-    typeof movie.boxOfficeAmount === 'number' && movie.boxOfficeAmount > 0
-      ? formatMoneyCompact(movie.boxOfficeAmount, lang)
+  const worldwideValue = boBreakdown?.worldwideAmount ?? movie.boxOfficeAmount ?? null;
+  const worldwideDisplay =
+    typeof worldwideValue === 'number' && worldwideValue > 0
+      ? formatMoneyCompact(worldwideValue, lang)
+      : null;
+
+  const domesticValue = boBreakdown?.domesticAmount ?? null;
+  const domesticDisplay =
+    typeof domesticValue === 'number' && domesticValue > 0
+      ? formatMoneyCompact(domesticValue, lang)
+      : null;
+
+  const openingValue = boBreakdown?.openingWeekendAmount ?? null;
+  const openingDisplay =
+    typeof openingValue === 'number' && openingValue > 0
+      ? formatMoneyCompact(openingValue, lang)
+      : null;
+
+  const inflationUsd = boBreakdown?.inflationAdjustedDomestic?.adjustedAmount ?? null;
+  const inflationDisplay =
+    typeof inflationUsd === 'number' && inflationUsd > 0
+      ? formatMoneyCompact(inflationUsd, lang)
+      : null;
+
+  const multipleDisplay =
+    typeof boBreakdown?.grossToBudgetMultiple === 'number' && boBreakdown.grossToBudgetMultiple > 0
+      ? `${boBreakdown.grossToBudgetMultiple.toFixed(2)}x`
       : null;
 
   return (
@@ -216,15 +247,53 @@ export function MovieChartRow({
                 {metascore?.value != null && <MetascoreBadge score={metascore.value} userScore={metaUser?.value} />}
               </div>
             ) : chartCategory === 'box_office_top_100' ? (
-              <div className="flex flex-wrap items-center gap-2.5 pt-0.5">
-                {boxOfficeDisplay && (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5">
+                {boxOfficeMode === 'domestic' && domesticDisplay ? (
                   <span className="font-mono-num text-xs font-bold text-emerald-400">
-                    Kassa: {boxOfficeDisplay}
+                    {lang === 'uz' ? 'AQSh ichki:' : 'US Domestic:'} {domesticDisplay}
+                  </span>
+                ) : boxOfficeMode === 'inflation' && inflationDisplay ? (
+                  <span className="font-mono-num text-xs font-bold text-emerald-400">
+                    {lang === 'uz'
+                      ? `AQSh (2025 inflyatsiya): ${inflationDisplay}`
+                      : `US Adj. (2025): ${inflationDisplay}`}
+                  </span>
+                ) : boxOfficeMode === 'budget' && budgetDisplay ? (
+                  <span className="font-mono-num text-xs font-bold text-emerald-400">
+                    {lang === 'uz' ? 'Byudjet:' : 'Budget:'} {budgetDisplay}
+                  </span>
+                ) : boxOfficeMode === 'opening' && openingDisplay ? (
+                  <span className="font-mono-num text-xs font-bold text-emerald-400">
+                    {lang === 'uz' ? 'Ilk hafta:' : 'Opening:'} {openingDisplay}
+                  </span>
+                ) : boxOfficeMode === 'multiple' && multipleDisplay ? (
+                  <span className="font-mono-num text-xs font-bold text-emerald-400">
+                    {lang === 'uz' ? 'Nisbat:' : 'Multiple:'} {multipleDisplay}
+                  </span>
+                ) : worldwideDisplay ? (
+                  <span className="font-mono-num text-xs font-bold text-emerald-400">
+                    {lang === 'uz' ? 'Kassa:' : 'Box Office:'} {worldwideDisplay}
+                  </span>
+                ) : null}
+
+                {boxOfficeMode !== 'worldwide' && worldwideDisplay && (
+                  <span className="font-mono-num text-xs text-[var(--text-secondary)]">
+                    {lang === 'uz' ? 'Jahon:' : 'Worldwide:'} {worldwideDisplay}
                   </span>
                 )}
-                {budgetDisplay && (
+                {boxOfficeMode === 'inflation' && domesticDisplay && (
                   <span className="font-mono-num text-xs text-[var(--text-muted)]">
-                    Byudjet: {budgetDisplay}
+                    {lang === 'uz' ? 'Nominal AQSh:' : 'Nominal US:'} {domesticDisplay}
+                  </span>
+                )}
+                {boxOfficeMode !== 'budget' && budgetDisplay && (
+                  <span className="font-mono-num text-xs text-[var(--text-muted)]">
+                    {lang === 'uz' ? 'Byudjet:' : 'Budget:'} {budgetDisplay}
+                  </span>
+                )}
+                {boxOfficeMode !== 'multiple' && multipleDisplay && (
+                  <span className="font-mono-num text-xs text-[var(--accent)]">
+                    {multipleDisplay}
                   </span>
                 )}
                 {imdb?.value != null && <ImdbBadge source={imdb.providerId} score={imdb.value} voteCount={imdb.voteCount} lang={lang} />}
@@ -255,7 +324,7 @@ export function MovieChartRow({
           <button
             type="button"
             onClick={() => setRatingModalOpen(true)}
-            className={`font-mono-num inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border px-3 py-1 text-xs font-semibold transition-colors ${
+            className={`font-mono-num inline-flex min-h-[44px] sm:min-h-[34px] items-center gap-1.5 rounded-lg border px-3 py-1 text-xs font-semibold transition-colors ${
               typeof effectiveRating === 'number'
                 ? 'border-[var(--accent)]/50 bg-[var(--accent-soft)] text-[var(--accent)]'
                 : 'border-[var(--border-subtle)] bg-[var(--bg-inset)] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--text-primary)]'
@@ -272,7 +341,7 @@ export function MovieChartRow({
           <button
             type="button"
             onClick={handleRibbonToggle}
-            className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg px-3 py-1 text-xs font-semibold transition-colors ${
+            className={`inline-flex min-h-[44px] sm:min-h-[34px] items-center gap-1 rounded-lg px-3 py-1 text-xs font-semibold transition-colors ${
               isPlanned
                 ? 'border border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
                 : 'cp-accent-btn'
@@ -285,7 +354,7 @@ export function MovieChartRow({
           <button
             type="button"
             onClick={() => onOpenDetails(movie.id)}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)] hover:border-[var(--accent)] hover:text-[var(--text-primary)]"
+            className="inline-flex h-11 w-11 sm:h-8 sm:w-8 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)] hover:border-[var(--accent)] hover:text-[var(--text-primary)]"
             aria-label={t.common.moreInfo}
           >
             <Info className="h-4 w-4" />
@@ -293,15 +362,17 @@ export function MovieChartRow({
         </div>
       </div>
 
-      <ImdbRatingModal
-        open={ratingModalOpen}
-        title={movie.title}
-        releaseYear={movie.releaseYear}
-        initialRating={effectiveRating}
-        lang={lang}
-        onClose={() => setRatingModalOpen(false)}
-        onCommit={(score) => onRateDecimal(movie, score)}
-      />
+      {ratingModalOpen && (
+        <ImdbRatingModal
+          open={ratingModalOpen}
+          title={movie.title}
+          releaseYear={movie.releaseYear}
+          initialRating={effectiveRating}
+          lang={lang}
+          onClose={() => setRatingModalOpen(false)}
+          onCommit={(score) => onRateDecimal(movie, score)}
+        />
+      )}
     </>
   );
 }

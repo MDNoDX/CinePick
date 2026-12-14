@@ -1,4 +1,5 @@
 import type { FinancialMetric, Rating } from '../../src/types/movie.ts';
+import { omdbCircuitBreaker } from '../lib/circuitBreaker.ts';
 import { fetchJsonWithRetry, maskSecret, sanitizeErrorMessage } from '../lib/http.ts';
 import { cachedProviderLoad } from '../lib/persistentCache.ts';
 
@@ -36,16 +37,19 @@ export function getOmdbHealth() {
   const configured = isOmdbConfigured();
   const today = new Date().toISOString().slice(0, 10);
   const limitHit = omdbState.dailyLimitReached && omdbState.dailyLimitDate === today;
+  const breaker = omdbCircuitBreaker.snapshot();
 
   return {
     id: 'omdb' as const,
     name: 'OMDb API (IMDb, Tomatometer, Metascore, Box Office)',
     configured,
-    operational: configured && !limitHit && omdbState.recentFailures < 5,
+    operational: configured && !limitHit && !breaker.open && omdbState.recentFailures < 5,
     mode: !configured
       ? 'Not configured'
       : limitHit
       ? 'Daily limit reached'
+      : breaker.open
+      ? 'Cooldown active'
       : 'Active (IMDb ID)',
     maskedKey: maskSecret(process.env.OMDB_API_KEY),
     lastSuccessAt: omdbState.lastSuccessAt,
@@ -111,7 +115,7 @@ export async function fetchOmdbSupplemental(imdbId: string | null): Promise<Omdb
   }
 
   const today = now.slice(0, 10);
-  if (omdbState.dailyLimitReached && omdbState.dailyLimitDate === today) {
+  if ((omdbState.dailyLimitReached && omdbState.dailyLimitDate === today) || !omdbCircuitBreaker.canAttempt()) {
     return { ratings: emptyRatings, awards: null, revenueInfo: null };
   }
 
@@ -133,6 +137,7 @@ export async function fetchOmdbSupplemental(imdbId: string | null): Promise<Omdb
           }
           throw new Error(data.Error || 'OMDb title not found');
         }
+        omdbCircuitBreaker.recordSuccess();
         omdbState.lastSuccessAt = new Date().toISOString();
         omdbState.lastError = null;
         omdbState.recentFailures = 0;
@@ -202,6 +207,7 @@ export async function fetchOmdbSupplemental(imdbId: string | null): Promise<Omdb
     const awards = value.Awards && value.Awards !== 'N/A' ? value.Awards : null;
     return { ratings, awards, revenueInfo };
   } catch (err) {
+    omdbCircuitBreaker.recordFailure(err);
     omdbState.lastError = sanitizeErrorMessage(err);
     omdbState.recentFailures += 1;
     return { ratings: emptyRatings, awards: null, revenueInfo: null };

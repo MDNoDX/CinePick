@@ -1315,15 +1315,93 @@ export async function getTmdbPersonProfile(personId: number): Promise<PersonProf
 export async function searchTmdbPersonId(name: string): Promise<number | null> {
   const clean = name.trim();
   if (!clean || !isTmdbConfigured()) return null;
-  try {
-    const data = await tmdbFetch<{ results: Array<{ id: number; name: string; popularity?: number }> }>(
-      '/search/person',
-      { query: clean, language: 'en-US' }
-    );
-    const first = data.results?.[0];
-    return first?.id ?? null;
-  } catch {
-    return null;
-  }
+  const cacheKey = `tmdb:person-id:${clean.toLowerCase()}`;
+  const { value } = await movieCache.getOrLoad<number | null>(cacheKey, 1000 * 60 * 60 * 24, async () => {
+    try {
+      const data = await tmdbFetch<{ results: Array<{ id: number; name: string; popularity?: number }> }>(
+        '/search/person',
+        { query: clean, language: 'en-US' }
+      );
+      const first = data.results?.[0];
+      return first?.id ?? null;
+    } catch {
+      return null;
+    }
+  });
+  return value;
 }
 
+export async function discoverTmdbByTraits(params: {
+  crewId?: number;
+  castId?: number;
+  yearFrom?: number;
+  yearTo?: number;
+  language?: string;
+  genreIds?: number[];
+  page?: number;
+}): Promise<MovieSummary[]> {
+  if (!isTmdbConfigured()) return [];
+  const cacheKey = `tmdb:discover-traits:${JSON.stringify(params)}`;
+  const { value } = await movieCache.getOrLoad<MovieSummary[]>(cacheKey, 1000 * 60 * 30, async () => {
+    try {
+      const query: Record<string, string | number | undefined> = {
+        language: 'en-US',
+        include_adult: 'false',
+        sort_by: 'popularity.desc',
+        'vote_count.gte': 60,
+        page: params.page ?? 1,
+      };
+      if (params.crewId) query.with_crew = params.crewId;
+      if (params.castId) query.with_cast = params.castId;
+      if (params.yearFrom) query['primary_release_date.gte'] = `${params.yearFrom}-01-01`;
+      if (params.yearTo) query['primary_release_date.lte'] = `${params.yearTo}-12-31`;
+      if (params.language) query.with_original_language = params.language;
+      if (params.genreIds && params.genreIds.length > 0) query.with_genres = params.genreIds.join('|');
+
+      const [config, genreMap, data] = await Promise.all([
+        getTmdbConfig(),
+        getTmdbGenres('en-US'),
+        tmdbFetch<TmdbSearchResponse>('/discover/movie', query),
+      ]);
+      return (data.results || []).slice(0, 12).map((m) => normalizeSummary(m, config, genreMap));
+    } catch {
+      return [];
+    }
+  });
+  return value;
+}
+
+export async function getTmdbSimilarRecommendedSeeds(
+  tmdbId: number,
+  mediaType: 'movie' | 'series' | 'animation' = 'movie'
+): Promise<MovieSummary[]> {
+  if (!isTmdbConfigured() || !Number.isFinite(tmdbId) || tmdbId <= 0) return [];
+  const isTv = mediaType === 'series';
+  const cacheKey = `tmdb:seeds:${isTv ? 'tv' : 'movie'}:${tmdbId}`;
+  const { value } = await movieCache.getOrLoad<MovieSummary[]>(cacheKey, 1000 * 60 * 60 * 6, async () => {
+    try {
+      const [config, movieGenres, tvGenres, recs, sim] = await Promise.all([
+        getTmdbConfig(),
+        isTv ? Promise.resolve(new Map<number, string>()) : getTmdbGenres('en-US'),
+        isTv ? getTmdbTvGenres('en-US') : Promise.resolve(new Map<number, string>()),
+        isTv
+          ? tmdbFetch<TmdbTvSearchResponse>(`/tv/${tmdbId}/recommendations`, { language: 'en-US', page: 1 })
+          : tmdbFetch<TmdbSearchResponse>(`/movie/${tmdbId}/recommendations`, { language: 'en-US', page: 1 }),
+        isTv
+          ? tmdbFetch<TmdbTvSearchResponse>(`/tv/${tmdbId}/similar`, { language: 'en-US', page: 1 })
+          : tmdbFetch<TmdbSearchResponse>(`/movie/${tmdbId}/similar`, { language: 'en-US', page: 1 }),
+      ]);
+      const combined = isTv
+        ? [...((recs as TmdbTvSearchResponse).results || []), ...((sim as TmdbTvSearchResponse).results || [])]
+            .slice(0, 14)
+            .map((tv) => normalizeTvSummary(tv, config, tvGenres))
+        : [...((recs as TmdbSearchResponse).results || []), ...((sim as TmdbSearchResponse).results || [])]
+            .slice(0, 14)
+            .map((m) => normalizeSummary(m, config, movieGenres));
+      return combined;
+    } catch {
+      return [];
+    }
+  });
+  return value;
+}

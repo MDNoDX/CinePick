@@ -1,6 +1,7 @@
 import { allowUnofficialSources, SourceDisabledError } from '../lib/sourcePolicy.ts';
 import type { DiscoverMediaType, MovieSummary, Rating } from '../../src/types/movie.ts';
 import { movieCache } from '../lib/cache.ts';
+import { mcCircuitBreaker } from '../lib/circuitBreaker.ts';
 import { fetchJsonWithRetry } from '../lib/http.ts';
 import { buildMetahubPosterUrl, lookupImdbRatingSync } from './imdbRatings.ts';
 
@@ -291,78 +292,113 @@ export async function lookupMetacriticByTitle(
     return existing.value;
   }
 
-  const { value } = await movieCache.getOrLoad<{ ratings: Rating[]; sentiment: string | null }>(
-    cacheKey,
-    1000 * 60 * 60 * 12,
-    async () => {
-      const candidates = toMetacriticSlugCandidates(clean, year);
-      const headers = { 'User-Agent': 'Mozilla/5.0 (compatible; CinePick/1.0)', Accept: 'application/json' };
+  if (!mcCircuitBreaker.canAttempt()) {
+    return { ratings: [], sentiment: null };
+  }
 
-      for (const slug of candidates.slice(0, 2)) {
-        try {
-          const [criticRes, userRes] = await Promise.all([
-            fetch(
-              `https://backend.metacritic.com/reviews/metacritic/critic/${productSegment}/${slug}/stats/web`,
-              { headers, signal: AbortSignal.timeout(1800) }
-            ),
-            fetch(
-              `https://backend.metacritic.com/reviews/metacritic/user/${productSegment}/${slug}/stats/web`,
-              { headers, signal: AbortSignal.timeout(1800) }
-            ),
-          ]);
+  const staleFallback = existing?.value ?? { ratings: [], sentiment: null };
 
-          if (!criticRes.ok && !userRes.ok) continue;
+  try {
+    const { value } = await movieCache.getOrLoad<{ ratings: Rating[]; sentiment: string | null }>(
+      cacheKey,
+      1000 * 60 * 60 * 12,
+      async () => {
+        const candidates = toMetacriticSlugCandidates(clean, year);
+        const headers = { 'User-Agent': 'Mozilla/5.0 (compatible; CinePick/1.0)', Accept: 'application/json' };
+        let sawTransientError = false;
+        let lastTransientErr: unknown = null;
 
-          const criticJson = criticRes.ok ? ((await criticRes.json()) as MetacriticStatsResponse) : null;
-          const userJson = userRes.ok ? ((await userRes.json()) as MetacriticStatsResponse) : null;
-
-          const cItem = criticJson?.data?.item;
-          const uItem = userJson?.data?.item;
-
-          const ratings: Rating[] = [];
-          if (typeof cItem?.score === 'number' && Number.isFinite(cItem.score) && cItem.score > 0) {
-            ratings.push(
-              buildMetacriticCriticRating({
-                score: cItem.score,
-                reviewCount: cItem.reviewCount ?? null,
-                positiveCount: cItem.positiveCount ?? null,
-                neutralCount: cItem.neutralCount ?? null,
-                negativeCount: cItem.negativeCount ?? null,
-                sentiment: cItem.sentiment ?? null,
-                url: cItem.url ?? null,
-              })
-            );
+        for (const slug of candidates.slice(0, 2)) {
+          if (!mcCircuitBreaker.canAttempt()) {
+            sawTransientError = true;
+            break;
           }
-          if (typeof uItem?.score === 'number' && Number.isFinite(uItem.score) && uItem.score > 0) {
-            ratings.push(
-              buildMetacriticUserRating({
-                score: uItem.score,
-                reviewCount: uItem.reviewCount ?? null,
-                positiveCount: uItem.positiveCount ?? null,
-                neutralCount: uItem.neutralCount ?? null,
-                negativeCount: uItem.negativeCount ?? null,
-                sentiment: uItem.sentiment ?? null,
-                url: uItem.url ?? null,
-              })
-            );
-          }
+          try {
+            const [criticRes, userRes] = await Promise.all([
+              fetch(
+                `https://backend.metacritic.com/reviews/metacritic/critic/${productSegment}/${slug}/stats/web`,
+                { headers, signal: AbortSignal.timeout(1800) }
+              ),
+              fetch(
+                `https://backend.metacritic.com/reviews/metacritic/user/${productSegment}/${slug}/stats/web`,
+                { headers, signal: AbortSignal.timeout(1800) }
+              ),
+            ]);
 
-          if (ratings.length > 0) {
-            return {
-              ratings,
-              sentiment: cItem?.sentiment || uItem?.sentiment || null,
-            };
+            if (criticRes.status >= 500 || criticRes.status === 429 || userRes.status >= 500 || userRes.status === 429) {
+              const err = new Error(`Metacritic HTTP ${Math.max(criticRes.status, userRes.status)}`);
+              mcCircuitBreaker.recordFailure(err);
+              sawTransientError = true;
+              lastTransientErr = err;
+              continue;
+            }
+            if (criticRes.ok || userRes.ok || criticRes.status === 404) {
+              mcCircuitBreaker.recordSuccess();
+            }
+
+            if (!criticRes.ok && !userRes.ok) continue;
+
+            const criticJson = criticRes.ok ? ((await criticRes.json()) as MetacriticStatsResponse) : null;
+            const userJson = userRes.ok ? ((await userRes.json()) as MetacriticStatsResponse) : null;
+
+            const cItem = criticJson?.data?.item;
+            const uItem = userJson?.data?.item;
+
+            const ratings: Rating[] = [];
+            if (typeof cItem?.score === 'number' && Number.isFinite(cItem.score) && cItem.score > 0) {
+              ratings.push(
+                buildMetacriticCriticRating({
+                  score: cItem.score,
+                  reviewCount: cItem.reviewCount ?? null,
+                  positiveCount: cItem.positiveCount ?? null,
+                  neutralCount: cItem.neutralCount ?? null,
+                  negativeCount: cItem.negativeCount ?? null,
+                  sentiment: cItem.sentiment ?? null,
+                  url: cItem.url ?? null,
+                })
+              );
+            }
+            if (typeof uItem?.score === 'number' && Number.isFinite(uItem.score) && uItem.score > 0) {
+              ratings.push(
+                buildMetacriticUserRating({
+                  score: uItem.score,
+                  reviewCount: uItem.reviewCount ?? null,
+                  positiveCount: uItem.positiveCount ?? null,
+                  neutralCount: uItem.neutralCount ?? null,
+                  negativeCount: uItem.negativeCount ?? null,
+                  sentiment: uItem.sentiment ?? null,
+                  url: uItem.url ?? null,
+                })
+              );
+            }
+
+            if (ratings.length > 0) {
+              return {
+                ratings,
+                sentiment: cItem?.sentiment || uItem?.sentiment || null,
+              };
+            }
+          } catch (err) {
+            mcCircuitBreaker.recordFailure(err);
+            sawTransientError = true;
+            lastTransientErr = err;
           }
-        } catch {
-          // try next slug candidate
         }
+
+        if (sawTransientError) {
+          throw lastTransientErr instanceof Error
+            ? lastTransientErr
+            : new Error('Metacritic transient fetch failure');
+        }
+
+        return { ratings: [], sentiment: null };
       }
+    );
 
-      return { ratings: [], sentiment: null };
-    }
-  );
-
-  return value;
+    return value;
+  } catch {
+    return staleFallback;
+  }
 }
 
 export function getCachedMetacriticLookup(
@@ -380,48 +416,63 @@ export function getCachedMetacriticLookup(
 
 export async function enrichUserCountsForMetacriticPage(items: MovieSummary[]): Promise<void> {
   if (!allowUnofficialSources()) return;
+  if (!mcCircuitBreaker.canAttempt()) return;
   const targets = items.slice(0, 12);
   await Promise.race([
     Promise.allSettled(
       targets.map(async (item) => {
+        if (!mcCircuitBreaker.canAttempt()) return;
         const mcLink = item.webSources?.find((w) => w.uri.includes('metacritic.com'))?.uri || '';
         const slugMatch = mcLink.match(/metacritic\.com\/(?:movie|tv)\/([^/]+)/i);
         const slug = slugMatch?.[1] || toMetacriticSlugCandidates(item.title, item.releaseYear)[0];
         if (!slug) return;
         const segment = item.mediaType === 'series' ? 'shows' : 'movies';
         const cacheKey = `mc:user-stats:v2:${segment}:${slug}`;
-        const { value: userStats } = await movieCache.getOrLoad<{
-          score: number | null;
-          reviewCount: number | null;
-          positiveCount: number | null;
-          neutralCount: number | null;
-          negativeCount: number | null;
-          sentiment: string | null;
-        } | null>(cacheKey, 1000 * 60 * 60 * 12, async () => {
-          try {
-            const res = await fetch(
-              `https://backend.metacritic.com/reviews/metacritic/user/${segment}/${slug}/stats/web`,
-              {
-                headers: { 'User-Agent': 'Mozilla/5.0 (compatible; CinePick/1.0)', Accept: 'application/json' },
-                signal: AbortSignal.timeout(1400),
+        const userStats = await movieCache
+          .getOrLoad<{
+            score: number | null;
+            reviewCount: number | null;
+            positiveCount: number | null;
+            neutralCount: number | null;
+            negativeCount: number | null;
+            sentiment: string | null;
+          } | null>(cacheKey, 1000 * 60 * 60 * 12, async () => {
+            try {
+              const res = await fetch(
+                `https://backend.metacritic.com/reviews/metacritic/user/${segment}/${slug}/stats/web`,
+                {
+                  headers: { 'User-Agent': 'Mozilla/5.0 (compatible; CinePick/1.0)', Accept: 'application/json' },
+                  signal: AbortSignal.timeout(1400),
+                }
+              );
+              if (res.status >= 500 || res.status === 429) {
+                const err = new Error(`Metacritic user stats HTTP ${res.status}`);
+                mcCircuitBreaker.recordFailure(err);
+                throw err;
               }
-            );
-            if (!res.ok) return null;
-            const json = (await res.json()) as MetacriticStatsResponse;
-            const u = json.data?.item;
-            if (!u || typeof u.score !== 'number') return null;
-            return {
-              score: u.score,
-              reviewCount: u.reviewCount ?? null,
-              positiveCount: u.positiveCount ?? null,
-              neutralCount: u.neutralCount ?? null,
-              negativeCount: u.negativeCount ?? null,
-              sentiment: u.sentiment ?? null,
-            };
-          } catch {
-            return null;
-          }
-        });
+              if (!res.ok) {
+                mcCircuitBreaker.recordSuccess();
+                return null;
+              }
+              mcCircuitBreaker.recordSuccess();
+              const json = (await res.json()) as MetacriticStatsResponse;
+              const u = json.data?.item;
+              if (!u || typeof u.score !== 'number') return null;
+              return {
+                score: u.score,
+                reviewCount: u.reviewCount ?? null,
+                positiveCount: u.positiveCount ?? null,
+                neutralCount: u.neutralCount ?? null,
+                negativeCount: u.negativeCount ?? null,
+                sentiment: u.sentiment ?? null,
+              };
+            } catch (err) {
+              mcCircuitBreaker.recordFailure(err);
+              throw err;
+            }
+          })
+          .then((r) => r.value)
+          .catch(() => null);
 
         if (userStats && typeof userStats.score === 'number' && userStats.score > 0) {
           const existingIdx = item.ratings.findIndex((r) => r.providerId === 'metacritic_user');
@@ -448,7 +499,8 @@ export async function enrichUserCountsForMetacriticPage(items: MovieSummary[]): 
 
 export async function getMetascoreTop100Chart(
   mediaType: DiscoverMediaType = 'all',
-  page = 1
+  page = 1,
+  fast = false
 ): Promise<{
   results: MovieSummary[];
   totalPages: number;
@@ -463,32 +515,41 @@ export async function getMetascoreTop100Chart(
     cacheKey,
     1000 * 60 * 60 * 6,
     async () => {
+      if (!mcCircuitBreaker.canAttempt()) {
+        throw new Error('Metacritic chart temporarily in cooldown.');
+      }
       const headers = {
         'User-Agent': 'Mozilla/5.0 (compatible; CinePick/1.0)',
         Accept: 'application/json',
       };
 
-      const batches = await Promise.all([
-        fetchJsonWithRetry<MetacriticFinderResponse>(
-          'Metacritic Top Chart p1',
-          `https://backend.metacritic.com/finder/metacritic/web?sortBy=-metaScore&productType=${productType}&page=1&limit=50`,
-          { headers },
-          { timeoutMs: 3600, retries: 0 }
-        ),
-        fetchJsonWithRetry<MetacriticFinderResponse>(
-          'Metacritic Top Chart p2',
-          `https://backend.metacritic.com/finder/metacritic/web?sortBy=-metaScore&productType=${productType}&page=2&limit=50`,
-          { headers },
-          { timeoutMs: 3600, retries: 0 }
-        ).catch(() => ({ data: { items: [] } } as MetacriticFinderResponse)),
-      ]);
+      try {
+        const batches = await Promise.all([
+          fetchJsonWithRetry<MetacriticFinderResponse>(
+            'Metacritic Top Chart p1',
+            `https://backend.metacritic.com/finder/metacritic/web?sortBy=-metaScore&productType=${productType}&page=1&limit=50`,
+            { headers },
+            { timeoutMs: 3600, retries: 0 }
+          ),
+          fetchJsonWithRetry<MetacriticFinderResponse>(
+            'Metacritic Top Chart p2',
+            `https://backend.metacritic.com/finder/metacritic/web?sortBy=-metaScore&productType=${productType}&page=2&limit=50`,
+            { headers },
+            { timeoutMs: 3600, retries: 0 }
+          ).catch(() => ({ data: { items: [] } } as MetacriticFinderResponse)),
+        ]);
 
-      const rawItems = [...(batches[0].data?.items || []), ...(batches[1].data?.items || [])];
-      const parsed = parseMetacriticFinderItems(rawItems, 1);
-      if (parsed.length === 0) {
-        throw new Error('Metacritic Top 100 list is currently unavailable.');
+        const rawItems = [...(batches[0].data?.items || []), ...(batches[1].data?.items || [])];
+        const parsed = parseMetacriticFinderItems(rawItems, 1);
+        if (parsed.length === 0) {
+          throw new Error('Metacritic Top 100 list is currently unavailable.');
+        }
+        mcCircuitBreaker.recordSuccess();
+        return parsed;
+      } catch (err) {
+        mcCircuitBreaker.recordFailure(err);
+        throw err;
       }
-      return parsed;
     }
   );
 
@@ -510,6 +571,7 @@ export async function getMetascoreTop100Chart(
   const ranked = filtered.slice(0, 100).map((m, idx) => ({
     ...m,
     chartRank: idx + 1,
+    ratings: [...m.ratings],
   }));
 
   const pageSize = 18;
@@ -517,7 +579,9 @@ export async function getMetascoreTop100Chart(
   const start = (safePage - 1) * pageSize;
   const paged = ranked.slice(start, start + pageSize);
 
-  await enrichUserCountsForMetacriticPage(paged);
+  if (!fast) {
+    await enrichUserCountsForMetacriticPage(paged);
+  }
 
   return {
     results: paged,

@@ -12,6 +12,7 @@ import type {
   MovieUserState,
   ScoringWeights,
   SelectionItem,
+  SharedRankingSnapshot,
   SwipeActionRecord,
   SwipeStatus,
   SystemHealthResponse,
@@ -58,6 +59,12 @@ import {
   type PersistedState,
   savePersistedState,
 } from '../lib/storage/persistence';
+import {
+  enqueueOutboxMutation,
+  loadOutbox,
+  type OutboxMutationKind,
+  replaySyncOutbox,
+} from '../lib/storage/syncOutbox';
 
 export type AppView = 'home' | 'search' | 'duel' | 'assistant' | 'profile';
 export type DuelStage = 'lists' | 'swipe' | 'final';
@@ -128,9 +135,14 @@ export function useCinePickStore() {
   const [authUser, setAuthUser] = useState<FirebaseUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [cloudSyncing, setCloudSyncing] = useState(false);
+  const authUserRef = useRef<FirebaseUser | null>(null);
+  authUserRef.current = authUser;
+  const outboxReplayLockRef = useRef(false);
 
   const [homeRecommendations, setHomeRecommendations] = useState<HomeRecommendationItem[]>([]);
   const [homeRecsLoading, setHomeRecsLoading] = useState(false);
+  const [homeRecsLoadingMore, setHomeRecsLoadingMore] = useState(false);
+  const [homeHasMore, setHomeHasMore] = useState(true);
   const [languageSwitching, setLanguageSwitching] = useState(false);
   const [spoilerFree, setSpoilerFree] = useState(true);
 
@@ -152,8 +164,12 @@ export function useCinePickStore() {
   const homeNeedsRefreshRef = useRef<boolean>(false);
   const initialHomeLoadedRef = useRef<boolean>(false);
   const refreshHomeRecsRef = useRef<
-    (force?: boolean, langOverride?: 'en' | 'uz') => Promise<void>
-  >(async () => {});
+    (
+      force?: boolean,
+      langOverride?: 'en' | 'uz',
+      options?: { commit?: boolean }
+    ) => Promise<HomeRecommendationItem[]>
+  >(async () => []);
 
   const activeList = useMemo(
     () => state.lists.find((l) => l.id === state.activeListId) ?? state.lists[0],
@@ -248,16 +264,79 @@ export function useCinePickStore() {
     };
   }, [state, hydrated]);
 
+  const runCloudMutation = useCallback(
+    (kind: OutboxMutationKind, dedupeKey: string, payload: unknown, executor: () => Promise<unknown>) => {
+      if (!authUserRef.current) return;
+      void executor().catch(() => {
+        enqueueOutboxMutation(kind, dedupeKey, payload);
+      });
+    },
+    []
+  );
+
+  const replayPendingOutbox = useCallback(async () => {
+    if (!authUserRef.current || outboxReplayLockRef.current) return;
+    if (loadOutbox().length === 0) return;
+    outboxReplayLockRef.current = true;
+    try {
+      const { syncedCount } = await replaySyncOutbox({
+        settings: async (payload) => {
+          await updateCloudSettingsApi(payload as Record<string, unknown>);
+        },
+        'movie-state': async (payload) => {
+          await upsertCloudMovieStateApi(payload as Parameters<typeof upsertCloudMovieStateApi>[0]);
+        },
+        'upsert-list': async (payload) => {
+          await upsertCloudListApi(payload as Parameters<typeof upsertCloudListApi>[0]);
+        },
+        'delete-list': async (payload) => {
+          const { listId } = payload as { listId: string };
+          await deleteCloudListApi(listId);
+        },
+        'remove-list-item': async (payload) => {
+          const { listId, movieId } = payload as { listId: string; movieId: string };
+          await removeCloudListItemApi(listId, movieId);
+        },
+        'duel-session': async (payload) => {
+          await saveCloudDuelSessionApi(payload as Parameters<typeof saveCloudDuelSessionApi>[0]);
+        },
+        'duel-taste': async (payload) => {
+          await recordCloudDuelTasteApi(payload as DuelTasteEvent);
+        },
+      });
+      if (syncedCount > 0) {
+        const msg = COPY[stateRef.current.language].profile.queuedSyncToast.replace(
+          '{count}',
+          String(syncedCount)
+        );
+        pushToast(msg, 'success');
+      }
+    } finally {
+      outboxReplayLockRef.current = false;
+    }
+  }, [pushToast]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleOnline = () => {
+      void replayPendingOutbox();
+    };
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, [replayPendingOutbox]);
+
   // Sync Firebase Auth & hydrate Cloud SQL PostgreSQL workspace when signed in
   useEffect(() => {
     if (!hydrated) return;
     const unsub = onAuthStateChanged(auth, async (user) => {
       setAuthUser(user);
+      authUserRef.current = user;
       setAuthReady(true);
       if (!user) return;
 
       setCloudSyncing(true);
       try {
+        await replayPendingOutbox();
         let boot = await bootstrapCloudWorkspaceApi();
         const cloudHasData =
           Object.keys(boot.movieUserStates).length > 0 ||
@@ -371,9 +450,14 @@ export function useCinePickStore() {
   homeTasteKeyRef.current = homeTasteKey;
 
   const refreshHomeRecommendations = useCallback(
-    async (force = false, langOverride?: 'en' | 'uz') => {
+    async (
+      force = false,
+      langOverride?: 'en' | 'uz',
+      options?: { commit?: boolean }
+    ): Promise<HomeRecommendationItem[]> => {
+      const shouldCommit = options?.commit !== false;
       homeNeedsRefreshRef.current = false;
-      setHomeRecsLoading(true);
+      if (shouldCommit) setHomeRecsLoading(true);
       try {
         const cur = stateRef.current;
         const lang = langOverride || cur.language;
@@ -397,10 +481,14 @@ export function useCinePickStore() {
               userStates: Object.values(cur.movieUserStates),
               excludeShownIds,
               refreshNonce: nonce,
+              limit: 6,
             }),
         });
         const topSix = items.slice(0, 6);
-        setHomeRecommendations(topSix);
+        if (shouldCommit) {
+          setHomeRecommendations(topSix);
+          setHomeHasMore(topSix.length >= 6);
+        }
         rememberMovies(topSix.map((r) => r.movie));
 
         const nextIds = topSix.map((r) => r.movie.id);
@@ -410,17 +498,66 @@ export function useCinePickStore() {
           shownHomeRecIdsRef.current = nextIds;
         } else {
           const merged = Array.from(new Set([...shownHomeRecIdsRef.current, ...nextIds]));
-          shownHomeRecIdsRef.current = merged.slice(-48);
+          shownHomeRecIdsRef.current = merged.slice(-60);
         }
+        return topSix;
       } catch {
-        // Keep current visible picks if network fails transiently
+        return homeRecsRef.current;
       } finally {
-        setHomeRecsLoading(false);
+        if (shouldCommit) setHomeRecsLoading(false);
       }
     },
     [rememberMovies]
   );
   refreshHomeRecsRef.current = refreshHomeRecommendations;
+
+  const loadMoreHomeRecommendations = useCallback(async () => {
+    if (homeRecsLoadingMore || homeRecsLoading) return;
+    setHomeRecsLoadingMore(true);
+    try {
+      const cur = stateRef.current;
+      const lang = cur.language;
+      const currentIds = homeRecsRef.current.map((r) => r.movie.id);
+      const excludeIds = Array.from(new Set([...shownHomeRecIdsRef.current, ...currentIds]));
+      const listMovieIds = Array.from(
+        new Set(cur.lists.flatMap((l) => l.items.map((i) => i.movieId)))
+      );
+      homeRefreshNonceRef.current += 1;
+      const nonce = homeRefreshNonceRef.current;
+      const items = await queryClient.fetchQuery({
+        queryKey: queryKeys.homeRecs(lang, `${homeTasteKeyRef.current}|more=${nonce}`),
+        queryFn: () =>
+          fetchHomeRecsQueryFn({
+            lang,
+            preferences: cur.preferences,
+            duelTasteEvents: cur.duelTasteEvents,
+            listMovieIds,
+            userStates: Object.values(cur.movieUserStates),
+            excludeShownIds: excludeIds,
+            refreshNonce: nonce,
+            limit: 6,
+            strictExcludeShown: true,
+          }),
+      });
+      const existingSet = new Set(currentIds);
+      const freshItems = items.filter((item) => !existingSet.has(item.movie.id)).slice(0, 6);
+      if (freshItems.length > 0) {
+        setHomeRecommendations((prev) => [...prev, ...freshItems]);
+        rememberMovies(freshItems.map((r) => r.movie));
+        const merged = Array.from(
+          new Set([...shownHomeRecIdsRef.current, ...freshItems.map((r) => r.movie.id)])
+        );
+        shownHomeRecIdsRef.current = merged.slice(-72);
+      }
+      if (freshItems.length < 6) {
+        setHomeHasMore(false);
+      }
+    } catch {
+      // Keep visible recommendations on transient error
+    } finally {
+      setHomeRecsLoadingMore(false);
+    }
+  }, [homeRecsLoading, homeRecsLoadingMore, rememberMovies]);
 
   const navigateView = useCallback(
     (nextView: AppView) => {
@@ -465,18 +602,17 @@ export function useCinePickStore() {
 
   const syncSettingsToCloud = useCallback(
     (patch: Record<string, unknown>) => {
-      if (!authUser) return;
-      void updateCloudSettingsApi(patch).catch(() => {});
+      runCloudMutation('settings', 'user-settings', patch, () => updateCloudSettingsApi(patch));
     },
-    [authUser]
+    [runCloudMutation]
   );
 
   const syncListToCloud = useCallback(
     (list: MovieList, sortOrder = 0) => {
-      if (!authUser) return;
-      void upsertCloudListApi({ ...list, sortOrder }).catch(() => {});
+      const payload = { ...list, sortOrder };
+      runCloudMutation('upsert-list', list.id, payload, () => upsertCloudListApi(payload));
     },
-    [authUser]
+    [runCloudMutation]
   );
 
   // ==================== INDEPENDENT MOVIE USER STATES ====================
@@ -565,17 +701,18 @@ export function useCinePickStore() {
         };
       });
 
-      if (authUser) {
-        queueMicrotask(() => {
-          void upsertCloudMovieStateApi({
-            ...updatedRecord,
-            ...(syncExtra || {}),
-          }).catch(() => {});
-        });
-      }
+      queueMicrotask(() => {
+        const payload = {
+          ...updatedRecord,
+          ...(syncExtra || {}),
+        };
+        runCloudMutation('movie-state', updatedRecord.movieId, payload, () =>
+          upsertCloudMovieStateApi(payload)
+        );
+      });
       if (toastText) pushToast(toastText, toastTone);
     },
-    [authUser, pushToast]
+    [pushToast, runCloudMutation]
   );
 
   const setMovieWatchStatus = useCallback(
@@ -855,12 +992,10 @@ export function useCinePickStore() {
           activeDuelSession: prev.activeDuelSession?.listId === listId ? null : prev.activeDuelSession,
         };
       });
-      if (authUser) {
-        void deleteCloudListApi(listId).catch(() => {});
-      }
+      runCloudMutation('delete-list', listId, { listId }, () => deleteCloudListApi(listId));
       pushToast(stateRef.current.language === 'uz' ? "Ro'yxat o'chirildi" : 'Watchlist deleted', 'info');
     },
-    [authUser, pushToast]
+    [pushToast, runCloudMutation]
   );
 
   const addToSelection = useCallback(
@@ -935,8 +1070,9 @@ export function useCinePickStore() {
       });
 
       if (updatedList) syncListToCloud(updatedList, sortOrd);
-      if (autoPlannedState && authUser) {
-        void upsertCloudMovieStateApi(autoPlannedState).catch(() => {});
+      if (autoPlannedState) {
+        const st = autoPlannedState;
+        runCloudMutation('movie-state', st.movieId, st, () => upsertCloudMovieStateApi(st));
       }
       knownMovieMapRef.current.set(movie.id, movie);
       scheduleHomeRefillForMovie(movie.id);
@@ -1048,11 +1184,15 @@ export function useCinePickStore() {
           swipeHistory: prev.swipeHistory.filter((h) => h.movieId !== movieId),
         };
       });
-      if (authUser) {
-        void removeCloudListItemApi(listId, movieId).catch(() => {});
-        if (clearedPlannedState) {
-          void upsertCloudMovieStateApi(clearedPlannedState).catch(() => {});
-        }
+      runCloudMutation(
+        'remove-list-item',
+        `${listId}:${movieId}`,
+        { listId, movieId },
+        () => removeCloudListItemApi(listId, movieId)
+      );
+      if (clearedPlannedState) {
+        const st = clearedPlannedState;
+        runCloudMutation('movie-state', st.movieId, st, () => upsertCloudMovieStateApi(st));
       }
       if (removedTitle) {
         pushToast(
@@ -1061,7 +1201,7 @@ export function useCinePickStore() {
         );
       }
     },
-    [authUser, pushToast]
+    [pushToast, runCloudMutation]
   );
 
   const togglePlannedMovie = useCallback(
@@ -1208,22 +1348,23 @@ export function useCinePickStore() {
         ...prev,
         activeDuelSession: { listId, state: duelState },
       }));
-      if (authUser) {
-        const list = stateRef.current.lists.find((l) => l.id === listId);
-        void saveCloudDuelSessionApi({
-          id: `duel-active-${listId}`,
-          listId,
-          listName: list?.name || 'Watchlist',
-          status,
-          state: duelState as unknown as Record<string, unknown>,
-          rankedIds: duelState.rankedIds,
-          winnerId: duelState.rankedIds[0] || null,
-          winnerTitle: getKnownMovie(duelState.rankedIds[0] || null)?.title || null,
-          totalPicksDone: duelState.totalPicksDone,
-        }).catch(() => {});
-      }
+      const list = stateRef.current.lists.find((l) => l.id === listId);
+      const sessionPayload = {
+        id: `duel-active-${listId}`,
+        listId,
+        listName: list?.name || 'Watchlist',
+        status,
+        state: duelState as unknown as Record<string, unknown>,
+        rankedIds: duelState.rankedIds,
+        winnerId: duelState.rankedIds[0] || null,
+        winnerTitle: getKnownMovie(duelState.rankedIds[0] || null)?.title || null,
+        totalPicksDone: duelState.totalPicksDone,
+      };
+      runCloudMutation('duel-session', sessionPayload.id, sessionPayload, () =>
+        saveCloudDuelSessionApi(sessionPayload)
+      );
     },
-    [authUser, getKnownMovie]
+    [getKnownMovie, runCloudMutation]
   );
 
   const saveListRanking = useCallback(
@@ -1285,22 +1426,23 @@ export function useCinePickStore() {
       });
 
       if (updatedList) syncListToCloud(updatedList, sortOrd);
-      if (authUser) {
-        void saveCloudDuelSessionApi({
-          id: historyId,
-          listId: targetId,
-          listName,
-          status: 'completed',
-          state: { rankedIds },
-          rankedIds,
-          winnerId: authoritativeWinner,
-          winnerTitle,
-          totalPicksDone,
-          completedAt: now,
-        }).catch(() => {});
-      }
+      const completedPayload = {
+        id: historyId,
+        listId: targetId,
+        listName,
+        status: 'completed' as const,
+        state: { rankedIds },
+        rankedIds,
+        winnerId: authoritativeWinner,
+        winnerTitle,
+        totalPicksDone,
+        completedAt: now,
+      };
+      runCloudMutation('duel-session', historyId, completedPayload, () =>
+        saveCloudDuelSessionApi(completedPayload)
+      );
     },
-    [authUser, getKnownMovie, syncListToCloud]
+    [getKnownMovie, runCloudMutation, syncListToCloud]
   );
 
   const reorderListRanking = useCallback(
@@ -1421,11 +1563,50 @@ export function useCinePickStore() {
         };
       });
 
-      if (authUser) {
-        void recordCloudDuelTasteApi(event).catch(() => {});
-      }
+      runCloudMutation('duel-taste', event.id, event, () => recordCloudDuelTasteApi(event));
     },
-    [authUser]
+    [runCloudMutation]
+  );
+
+  const importSharedRankingList = useCallback(
+    (snapshot: SharedRankingSnapshot): string => {
+      const now = new Date().toISOString();
+      const baseItems: SelectionItem[] = snapshot.items.map((movie, idx) => ({
+        movieId: movie.id,
+        movie,
+        addedAt: now,
+        swipeStatus: 'keep',
+        position: idx,
+        isShortlisted: idx < 3,
+      }));
+      const rankedIds = snapshot.items.map((m) => m.id);
+      const created = createMovieList(
+        snapshot.title,
+        undefined,
+        baseItems,
+        snapshot.creatorName ? `Shared by ${snapshot.creatorName}` : ''
+      );
+      created.rankedIds = rankedIds;
+      created.finalWinnerId = snapshot.winnerId || rankedIds[0] || null;
+
+      let sortOrd = 0;
+      setState((prev) => {
+        sortOrd = prev.lists.length;
+        const nextLists = [...prev.lists, created];
+        return {
+          ...prev,
+          lists: nextLists,
+          activeListId: created.id,
+          selection: syncActiveSelection(nextLists, created.id),
+        };
+      });
+      syncListToCloud(created, sortOrd);
+      syncSettingsToCloud({ activeListId: created.id });
+      rememberMovies(snapshot.items);
+      pushToast(COPY[stateRef.current.language].sharedModal.savedToLists, 'success');
+      return created.id;
+    },
+    [pushToast, rememberMovies, syncListToCloud, syncSettingsToCloud]
   );
 
   // ==================== ASSISTANT CONVERSATIONS & SSE STREAMING ====================
@@ -1802,24 +1983,6 @@ export function useCinePickStore() {
       const cur = stateRef.current;
       if (cur.language === targetLang) return;
 
-      // Apply UI language instantaneously so switching feels snappy
-      setState((prev) => {
-        const onlyWelcome = prev.aiChatHistory.length === 1 && prev.aiChatHistory[0]?.id === 'welcome';
-        return {
-          ...prev,
-          language: targetLang,
-          aiChatHistory: onlyWelcome ? [getWelcomeAiMessage(targetLang)] : prev.aiChatHistory,
-        };
-      });
-      if (typeof document !== 'undefined') {
-        document.documentElement.lang = targetLang;
-      }
-      syncSettingsToCloud({ language: targetLang });
-      pushToast(
-        targetLang === 'uz' ? "Til O'zbekchaga o'zgartirildi" : 'Language switched to English',
-        'info'
-      );
-
       setLanguageSwitching(true);
       try {
         const detailPromise =
@@ -1836,9 +1999,34 @@ export function useCinePickStore() {
               })
             : Promise.resolve(null);
 
-        await Promise.all([refreshHomeRecommendations(false, targetLang), detailPromise]);
+        const [localizedRecs] = await Promise.all([
+          refreshHomeRecommendations(false, targetLang, { commit: false }),
+          detailPromise,
+        ]);
+
+        // Atomic commit: update language, welcome copy, and localized home recommendations together
+        setState((prev) => {
+          const onlyWelcome = prev.aiChatHistory.length === 1 && prev.aiChatHistory[0]?.id === 'welcome';
+          return {
+            ...prev,
+            language: targetLang,
+            aiChatHistory: onlyWelcome ? [getWelcomeAiMessage(targetLang)] : prev.aiChatHistory,
+          };
+        });
+        if (localizedRecs && localizedRecs.length > 0) {
+          setHomeRecommendations(localizedRecs);
+          setHomeHasMore(localizedRecs.length >= 6);
+        }
+        if (typeof document !== 'undefined') {
+          document.documentElement.lang = targetLang;
+        }
+        syncSettingsToCloud({ language: targetLang });
+        pushToast(
+          targetLang === 'uz' ? "Til O'zbekchaga o'zgartirildi" : 'Language switched to English',
+          'info'
+        );
       } catch {
-        // localized refresh failed silently; UI remains in selected language
+        pushToast(COPY[cur.language].langToggle.switchFailed, 'warning');
       } finally {
         setLanguageSwitching(false);
       }
@@ -2249,7 +2437,10 @@ export function useCinePickStore() {
     refreshHealth,
     homeRecommendations,
     homeRecsLoading,
+    homeRecsLoadingMore,
+    homeHasMore,
     refreshHomeRecommendations,
+    loadMoreHomeRecommendations,
     toasts,
     pushToast,
     authUser,
@@ -2300,6 +2491,7 @@ export function useCinePickStore() {
     addAiMemoryNote,
     removeAiMemoryNote,
     recordDuelTasteChoice,
+    importSharedRankingList,
     enrichActiveListMovies,
     importBackupState,
     resetAllStorage,

@@ -4,8 +4,11 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type {
   AiChatMessage,
+  AiParsedQueryResult,
   AiRecommendationResult,
+  DiscoverFilters,
   DuelTasteEvent,
+  Genre,
   MovieSummary,
   ScoringWeights,
   UserPreferences,
@@ -294,11 +297,11 @@ export interface AssistantMovieDossier {
 }
 
 function buildConversationMemory(history: AiChatMessage[], lang: 'en' | 'uz') {
-  const recent = history.slice(-12).map((h) => `${h.role === 'user' ? 'User' : 'Assistant'}: ${h.content}`);
-  if (history.length <= 12) {
+  const recent = history.slice(-10).map((h) => `${h.role === 'user' ? 'User' : 'Assistant'}: ${h.content}`);
+  if (history.length <= 10) {
     return { earlierThreadSummary: null, recentConversation: recent };
   }
-  const older = history.slice(0, -12);
+  const older = history.slice(0, -10);
   const olderTopics = older
     .filter((h) => h.role === 'user')
     .slice(-8)
@@ -473,10 +476,19 @@ STRICT RULES:
         responseSchema: {
           type: Type.OBJECT,
           properties: {
-            topPickMovieId: { type: Type.STRING, description: 'Eng yaxshi mos keladigan filmning aniq id qiymati' },
+            topPickMovieId: {
+              type: Type.STRING,
+              description:
+                lang === 'uz'
+                  ? 'Eng yaxshi mos keladigan filmning aniq id qiymati'
+                  : 'Exact id of the top-matched film',
+            },
             summaryUz: {
               type: Type.STRING,
-              description: "Foydalanuvchining bugungi kayfiyati va xotiradagi didi uchun qisqa va aniq xulosa (O'zbek tilida)",
+              description:
+                lang === 'uz'
+                  ? "Foydalanuvchining bugungi kayfiyati va xotiradagi didi uchun qisqa va aniq xulosa (O'zbek tilida)"
+                  : 'Concise summary tailored to the user’s mood and taste history (in English)',
             },
             rankings: {
               type: Type.ARRAY,
@@ -720,7 +732,11 @@ CRITICAL RULES:
       };
     } catch {
       return {
-        reply: raw || "Javobni qayta ishlashda muammo bo'ldi, iltimos qayta urinib ko'ring.",
+        reply:
+          raw ||
+          (lang === 'uz'
+            ? "Javobni qayta ishlashda muammo bo'ldi, iltimos qayta urinib ko'ring."
+            : 'There was an issue parsing the response. Please try again.'),
         recommendedMovieIds: [],
         learnedMemoryNote: null,
         modelUsed,
@@ -740,16 +756,28 @@ CRITICAL RULES:
           responseSchema: {
             type: Type.OBJECT,
             properties: {
-              reply: { type: Type.STRING, description: "O'zbek tilida batafsil va foydali javob" },
+              reply: {
+                type: Type.STRING,
+                description:
+                  lang === 'uz'
+                    ? "O'zbek tilida batafsil, aniq va faktlarga tayangan javob"
+                    : 'Clear, helpful, factually grounded reply in English',
+              },
               recommendedMovieIds: {
                 type: Type.ARRAY,
                 items: { type: Type.STRING },
-                description: "Tavsiya etilgan nomzod filmlarning ro'yxatdagi aniq id lari",
+                description:
+                  lang === 'uz'
+                    ? "Tavsiya etilgan nomzod filmlarning ro'yxatdagi aniq id lari"
+                    : 'Exact ids of recommended candidate movies from the provided list',
               },
               learnedMemoryNote: {
                 type: Type.STRING,
                 nullable: true,
-                description: "Foydalanuvchi didi haqida saqlab qolinadigan yangi qisqa eslatma (agar bo'lsa)",
+                description:
+                  lang === 'uz'
+                    ? "Foydalanuvchi didi haqida saqlab qolinadigan yangi qisqa eslatma (agar bo'lsa)"
+                    : 'Optional concise taste preference note to remember (or null)',
               },
             },
             required: ['reply', 'recommendedMovieIds'],
@@ -1248,6 +1276,286 @@ export async function localizeMovieText(params: {
     awards: condenseAwardsDeterministicEn(awards ?? null),
     translationMethod: 'native',
   };
+}
+
+const VALID_PARSE_CATEGORIES = new Set<DiscoverFilters['category']>([
+  'trending',
+  'popular',
+  'top_rated',
+  'imdb_top_100',
+  'box_office_top_100',
+  'rotten_tomatoes',
+  'metascore_top_100',
+  'now_playing',
+  'hidden_gems',
+  'plot_twist',
+  'custom',
+]);
+
+const VALID_MEDIA_TYPES = new Set<NonNullable<DiscoverFilters['mediaType']>>([
+  'all',
+  'movie',
+  'series',
+  'animation',
+]);
+
+const VALID_SORT_BY = new Set<NonNullable<DiscoverFilters['sortBy']>>([
+  'popularity.desc',
+  'vote_average.desc',
+  'primary_release_date.desc',
+  'revenue.desc',
+]);
+
+const GENRE_SYNONYMS: Record<string, string[]> = {
+  'Science Fiction': ['sci-fi', 'scifi', 'science fiction', 'ilmiy fantastika', 'fantastik'],
+  Action: ['action', 'jangari', 'boyevik'],
+  Adventure: ['adventure', 'sarguzasht'],
+  Comedy: ['comedy', 'komediya', 'funny'],
+  Crime: ['crime', 'jinoyat', 'kriminal', 'detective'],
+  Documentary: ['documentary', 'hujjatli', 'doc'],
+  Drama: ['drama'],
+  Fantasy: ['fantasy', 'fantastika', 'magic'],
+  History: ['history', 'historical', 'tarixiy'],
+  Horror: ['horror', 'scary', 'qorqinchli', "qo'rqinchli", 'ujas'],
+  Mystery: ['mystery', 'sirli', 'detektiv'],
+  Romance: ['romance', 'romantic', 'romantika', 'sevgi'],
+  Thriller: ['thriller', 'triller', 'suspense'],
+};
+
+function resolveGenreIdsFromNames(names: string[], availableGenres: Genre[]): number[] {
+  const resolved: number[] = [];
+  const seen = new Set<number>();
+
+  for (const rawName of names) {
+    const clean = rawName.trim().toLowerCase();
+    if (!clean) continue;
+
+    let match = availableGenres.find((g) => g.name.toLowerCase() === clean);
+    if (!match) {
+      for (const [canonical, aliases] of Object.entries(GENRE_SYNONYMS)) {
+        if (aliases.some((a) => clean.includes(a) || a.includes(clean))) {
+          match = availableGenres.find((g) => g.name.toLowerCase() === canonical.toLowerCase());
+          if (match) break;
+        }
+      }
+    }
+    if (!match) {
+      match = availableGenres.find(
+        (g) => g.name.toLowerCase().includes(clean) || clean.includes(g.name.toLowerCase())
+      );
+    }
+
+    if (match && match.id !== 16 && !seen.has(match.id)) {
+      seen.add(match.id);
+      resolved.push(match.id);
+      if (resolved.length >= 3) break;
+    }
+  }
+
+  return resolved;
+}
+
+export async function parseNaturalSearchQuery(
+  query: string,
+  availableGenres: Genre[],
+  lang: 'en' | 'uz' = 'en'
+): Promise<AiParsedQueryResult> {
+  const cleanQuery = query.trim();
+  if (cleanQuery.length < 2) {
+    throw new UpstreamError(
+      'Gemini',
+      400,
+      lang === 'uz' ? "AI filtr uchun kamida 2 ta belgi kiriting." : 'Enter at least 2 characters for AI filtering.',
+      false
+    );
+  }
+
+  const cacheKey = `ai:parse-query:v1:${lang}:${hashPayload({ q: cleanQuery.toLowerCase(), genres: availableGenres.map((g) => g.id) })}`;
+  const hit = aiCache.get<AiParsedQueryResult>(cacheKey);
+  if (hit && !hit.isStale) {
+    return hit.value;
+  }
+
+  const genreCatalog = availableGenres
+    .filter((g) => g.id !== 16)
+    .map((g) => g.name)
+    .join(', ');
+
+  const systemInstruction =
+    lang === 'uz'
+      ? `Sen CinePick qidiruv filtrlarini tushunuvchi AI yordamchisan. Foydalanuvchining tabiiy tildagi so'rovini tuzilgan qidiruv filtrlariga aylantir.
+Mavjud janrlar (faqat shulardan tanla, maksimal 3 ta): ${genreCatalog}.
+QOIDALAR:
+- category: plot_twist (syujet burilishi), hidden_gems (kam tanilgan durdonalar), now_playing (yangi premyeralar), top_rated (eng yuqori ball), imdb_top_100, box_office_top_100, rotten_tomatoes, metascore_top_100, trending, popular, yoki aniq filtrlar bo'lsa "custom".
+- mediaType: "movie", "series", "animation", yoki "all".
+- minImdbRating: 0..10 (masalan 8.0), minRtRating: 0..100, minMetascore: 0..100.
+- minBoxOfficeMillions: million AQSH dollarida (masalan $500M+ uchun 500).
+- runtimeTargetMinutes: 30 daqiqalik qadamlarda davomiylik (30, 60, 90, 120, 150, 180).
+- explanation: Foydalanuvchi uchun O'zbek (lotin) tilida 1 qisqa jumla — qaysi filtrlar qo'llangani haqida.`
+      : `You are CinePick's natural-language discovery filter parser. Convert the user's film request into structured discovery filters.
+Available genres (pick up to 3 exact matches from this list only): ${genreCatalog}.
+RULES:
+- category: one of "trending", "popular", "top_rated", "imdb_top_100", "box_office_top_100", "rotten_tomatoes", "metascore_top_100", "now_playing", "hidden_gems", "plot_twist", or "custom" when combining specific filters.
+- mediaType: "all", "movie", "series", or "animation".
+- minImdbRating: 0..10 scale, minRtRating: 0..100 percentage, minMetascore: 0..100 scale.
+- minBoxOfficeMillions: gross box office in millions USD (e.g. 500 for $500M+).
+- runtimeTargetMinutes: approximate duration target in 30-minute increments (30, 60, 90, 120, 150, 180).
+- explanation: 1 concise English sentence summarizing the applied filters.`;
+
+  const result = await runWithKeyPool(async (ai) => {
+    const model = 'gemini-4-hydrogen';
+    const response = await ai.models.generateContent({
+      model,
+      contents: cleanQuery,
+      config: {
+        systemInstruction,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            category: { type: Type.STRING, nullable: true },
+            mediaType: { type: Type.STRING, nullable: true },
+            genreNames: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+            },
+            yearFrom: { type: Type.INTEGER, nullable: true },
+            yearTo: { type: Type.INTEGER, nullable: true },
+            minImdbRating: { type: Type.NUMBER, nullable: true },
+            minRtRating: { type: Type.INTEGER, nullable: true },
+            minMetascore: { type: Type.INTEGER, nullable: true },
+            minBoxOfficeMillions: { type: Type.NUMBER, nullable: true },
+            runtimeTargetMinutes: { type: Type.INTEGER, nullable: true },
+            sortBy: { type: Type.STRING, nullable: true },
+            explanation: { type: Type.STRING },
+          },
+          required: ['genreNames', 'explanation'],
+        },
+      },
+    });
+
+    const rawText = (response.text ?? '').trim();
+    let parsedRaw: {
+      category?: string | null;
+      mediaType?: string | null;
+      genreNames?: string[];
+      yearFrom?: number | null;
+      yearTo?: number | null;
+      minImdbRating?: number | null;
+      minRtRating?: number | null;
+      minMetascore?: number | null;
+      minBoxOfficeMillions?: number | null;
+      runtimeTargetMinutes?: number | null;
+      sortBy?: string | null;
+      explanation?: string;
+    };
+
+    try {
+      parsedRaw = JSON.parse(rawText);
+    } catch {
+      throw new UpstreamError('Gemini', 502, 'AI returned malformed filter JSON.', true);
+    }
+
+    const genreIds = resolveGenreIdsFromNames(
+      Array.isArray(parsedRaw.genreNames) ? parsedRaw.genreNames : [],
+      availableGenres
+    );
+
+    let yearFrom =
+      typeof parsedRaw.yearFrom === 'number' && Number.isFinite(parsedRaw.yearFrom)
+        ? Math.max(1920, Math.min(2027, Math.round(parsedRaw.yearFrom)))
+        : null;
+    let yearTo =
+      typeof parsedRaw.yearTo === 'number' && Number.isFinite(parsedRaw.yearTo)
+        ? Math.max(1920, Math.min(2027, Math.round(parsedRaw.yearTo)))
+        : null;
+    if (yearFrom !== null && yearTo !== null && yearFrom > yearTo) {
+      [yearFrom, yearTo] = [yearTo, yearFrom];
+    }
+
+    const minImdbRating =
+      typeof parsedRaw.minImdbRating === 'number' && parsedRaw.minImdbRating > 0
+        ? Math.max(5, Math.min(9.5, Math.round(parsedRaw.minImdbRating * 10) / 10))
+        : null;
+    const minRtRating =
+      typeof parsedRaw.minRtRating === 'number' && parsedRaw.minRtRating > 0
+        ? Math.max(40, Math.min(100, Math.round(parsedRaw.minRtRating)))
+        : null;
+    const minMetascore =
+      typeof parsedRaw.minMetascore === 'number' && parsedRaw.minMetascore > 0
+        ? Math.max(40, Math.min(100, Math.round(parsedRaw.minMetascore)))
+        : null;
+    const minBoxOffice =
+      typeof parsedRaw.minBoxOfficeMillions === 'number' && parsedRaw.minBoxOfficeMillions > 0
+        ? Math.round(parsedRaw.minBoxOfficeMillions * 1_000_000)
+        : null;
+    const runtimeTargetMinutes =
+      typeof parsedRaw.runtimeTargetMinutes === 'number' && parsedRaw.runtimeTargetMinutes > 0
+        ? Math.max(30, Math.min(240, Math.round(parsedRaw.runtimeTargetMinutes / 30) * 30))
+        : null;
+
+    const mediaType =
+      parsedRaw.mediaType && VALID_MEDIA_TYPES.has(parsedRaw.mediaType as NonNullable<DiscoverFilters['mediaType']>)
+        ? (parsedRaw.mediaType as DiscoverFilters['mediaType'])
+        : 'all';
+
+    const sortBy =
+      parsedRaw.sortBy && VALID_SORT_BY.has(parsedRaw.sortBy as NonNullable<DiscoverFilters['sortBy']>)
+        ? (parsedRaw.sortBy as DiscoverFilters['sortBy'])
+        : 'popularity.desc';
+
+    const rawCat = parsedRaw.category as DiscoverFilters['category'] | null;
+    const hasSpecificFilters = Boolean(
+      genreIds.length > 0 ||
+        yearFrom !== null ||
+        yearTo !== null ||
+        minImdbRating !== null ||
+        minRtRating !== null ||
+        minMetascore !== null ||
+        minBoxOffice !== null
+    );
+    const category: DiscoverFilters['category'] =
+      rawCat && VALID_PARSE_CATEGORIES.has(rawCat)
+        ? genreIds.length > 0 && (rawCat === 'trending' || rawCat === 'popular')
+          ? 'custom'
+          : rawCat
+        : hasSpecificFilters
+        ? 'custom'
+        : 'trending';
+
+    const filters: Partial<DiscoverFilters> = {
+      category,
+      mediaType,
+      genreId: genreIds[0] ?? null,
+      genreIds,
+      yearFrom,
+      yearTo,
+      minImdbRating,
+      minRtRating,
+      minMetascore,
+      minBoxOffice,
+      runtimeTargetMinutes,
+      sortBy,
+      page: 1,
+    };
+
+    const explanation =
+      typeof parsedRaw.explanation === 'string' && parsedRaw.explanation.trim()
+        ? parsedRaw.explanation.trim().slice(0, 220)
+        : lang === 'uz'
+        ? "So'rovingiz bo'yicha aqlli filtrlar qo'llandi."
+        : 'Applied smart discovery filters for your query.';
+
+    return {
+      filters,
+      explanation,
+      modelUsed: model,
+    };
+  });
+
+  aiCache.set(cacheKey, result, 1000 * 60 * 30);
+  return result;
 }
 
 

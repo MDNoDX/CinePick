@@ -1,7 +1,16 @@
 import { fetchOmdbSupplemental } from './omdb.ts';
 import { allowUnofficialSources, SourceDisabledError } from '../lib/sourcePolicy.ts';
-import type { DiscoverMediaType, MovieSummary, Rating } from '../../src/types/movie.ts';
+import type {
+  BoxOfficeDecadeFilter,
+  BoxOfficeResearchMode,
+  BoxOfficeResearchResponse,
+  DiscoverMediaType,
+  MovieSummary,
+  Rating,
+} from '../../src/types/movie.ts';
+import { getEnrichmentCacheBatch } from '../../src/db/repository.ts';
 import { movieCache } from '../lib/cache.ts';
+import { bomCircuitBreaker, rtCircuitBreaker } from '../lib/circuitBreaker.ts';
 import { fetchJsonWithRetry } from '../lib/http.ts';
 import {
   buildMetahubPosterUrl,
@@ -10,7 +19,11 @@ import {
   lookupImdbRatingSync,
 } from './imdbRatings.ts';
 import { getStarterRecommendationPool, lookupImdbSummaryById } from './imdbSuggest.ts';
-import { hydrateBoxOfficeBatchFinancials } from './financials.ts';
+import {
+  buildMovieBoxOfficeBreakdown,
+  CPI_REFERENCE_YEAR,
+  hydrateBoxOfficeBatchFinancials,
+} from './financials.ts';
 import { getCachedMetacriticLookup, lookupMetacriticByTitle } from './metacritic.ts';
 
 export interface BoxOfficeMojoRow {
@@ -61,6 +74,9 @@ export interface RtLookupMatch {
 export interface BomTitleFinancials {
   budgetAmount: number | null;
   worldwideAmount: number | null;
+  domesticAmount: number | null;
+  internationalAmount: number | null;
+  openingWeekendAmount: number | null;
   budgetUndisclosed: boolean;
 }
 
@@ -126,36 +142,66 @@ export function parseBoxOfficeMojoHtml(html: string): BoxOfficeMojoRow[] {
   return rows.sort((a, b) => a.rank - b.rank).slice(0, 100);
 }
 
+function parseBomMoneyNumber(raw?: string | null): number | null {
+  if (!raw) return null;
+  const num = Number(raw.replace(/,/g, ''));
+  return Number.isFinite(num) && num > 0 ? Math.round(num) : null;
+}
+
 export function parseBoxOfficeMojoTitleFinancials(html: string): BomTitleFinancials {
-  const budgetMatch = html.match(/mojo-hero-budget-value[^>]*>\s*\$([\d,]+)/i);
-  const budgetAmount = budgetMatch ? Number(budgetMatch[1].replace(/,/g, '')) : null;
+  const budgetMatch =
+    html.match(/mojo-hero-budget-value[^>]*>\s*\$([\d,]+)/i) ||
+    html.match(/Budget[\s\S]{0,160}?\$([\d,]{5,})/i);
+  const budgetAmount = parseBomMoneyNumber(budgetMatch?.[1]);
 
-  const primaryWorldwideMatch = html.match(
-    /(?:mojo-hero-total-primary|Worldwide[^<]*<\/span>)[\s\S]{0,220}?mojo-hero-total-value[^>]*>\s*\$([\d,]+)/i
+  const domesticMatch = html.match(
+    /Domestic\s*(?:\([^)]*\))?[\s\S]{0,220}?(?:money[^>]*>|mojo-hero-total-value[^>]*>)\s*\$([\d,]+)/i
   );
-  let worldwideAmount: number | null = primaryWorldwideMatch
-    ? Number(primaryWorldwideMatch[1].replace(/,/g, ''))
-    : null;
+  const internationalMatch = html.match(
+    /International\s*(?:\([^)]*\))?[\s\S]{0,220}?(?:money[^>]*>|mojo-hero-total-value[^>]*>)\s*\$([\d,]+)/i
+  );
+  const openingMatch = html.match(
+    /(?:Domestic\s+Opening|Opening\s*(?:Weekend)?)[\s\S]{0,220}?(?:money[^>]*>|mojo-hero-total-value[^>]*>)\s*\$([\d,]+)/i
+  );
+  const primaryWorldwideMatch = html.match(
+    /(?:mojo-hero-total-primary|Worldwide[^<]*<\/span>)[\s\S]{0,220}?(?:money[^>]*>|mojo-hero-total-value[^>]*>)\s*\$([\d,]+)/i
+  );
 
-  if (!worldwideAmount || !Number.isFinite(worldwideAmount)) {
+  let domesticAmount = parseBomMoneyNumber(domesticMatch?.[1]);
+  let internationalAmount = parseBomMoneyNumber(internationalMatch?.[1]);
+  const openingWeekendAmount = parseBomMoneyNumber(openingMatch?.[1]);
+  let worldwideAmount = parseBomMoneyNumber(primaryWorldwideMatch?.[1]);
+
+  if (!worldwideAmount || !domesticAmount) {
     const totalMatches = Array.from(
       html.matchAll(/mojo-hero-total-value[^>]*>\s*\$([\d,]+)/gi)
-    ).map((m) => Number(m[1].replace(/,/g, '')));
-    const validTotals = totalMatches.filter((n) => Number.isFinite(n) && n > 0);
-    worldwideAmount =
-      validTotals.length >= 3
-        ? Math.max(...validTotals)
-        : validTotals.length === 2
-        ? validTotals[0] + validTotals[1]
-        : validTotals.length === 1
-        ? validTotals[0]
-        : null;
+    ).map((m) => parseBomMoneyNumber(m[1]));
+    const validTotals = totalMatches.filter((n): n is number => Boolean(n && n > 0));
+    if (!domesticAmount && validTotals.length >= 2) {
+      domesticAmount = validTotals[0];
+    }
+    if (!internationalAmount && validTotals.length >= 3) {
+      internationalAmount = validTotals[1];
+    }
+    if (!worldwideAmount) {
+      worldwideAmount =
+        validTotals.length >= 3
+          ? Math.max(...validTotals)
+          : validTotals.length === 2
+          ? validTotals[0] + validTotals[1]
+          : validTotals.length === 1
+          ? validTotals[0]
+          : null;
+    }
   }
 
   return {
-    budgetAmount: budgetAmount && Number.isFinite(budgetAmount) ? budgetAmount : null,
-    worldwideAmount: worldwideAmount && Number.isFinite(worldwideAmount) ? worldwideAmount : null,
-    budgetUndisclosed: !budgetAmount || !Number.isFinite(budgetAmount),
+    budgetAmount,
+    worldwideAmount,
+    domesticAmount,
+    internationalAmount,
+    openingWeekendAmount,
+    budgetUndisclosed: !budgetAmount,
   };
 }
 
@@ -166,34 +212,56 @@ export async function lookupBoxOfficeMojoTitleFinancials(
   const cleanId = imdbId?.trim();
   if (!cleanId || !/^tt\d{5,}$/i.test(cleanId)) return null;
 
-  const cacheKey = `bom:title-fin:v2:${cleanId}`;
+  const cacheKey = `bom:title-fin:v3:${cleanId}`;
   const hit = movieCache.get<BomTitleFinancials>(cacheKey);
   if (hit && !hit.isStale) return hit.value;
 
-  const { value } = await movieCache.getOrLoad<BomTitleFinancials>(
-    cacheKey,
-    1000 * 60 * 60 * 12,
-    async () => {
-      try {
-        const res = await fetch(`https://www.boxofficemojo.com/title/${cleanId}/`, {
-          headers: {
-            'User-Agent': 'Mozilla/5.0 (compatible; CinePick/1.0)',
-            Accept: 'text/html',
-          },
-          signal: AbortSignal.timeout(2600),
-        });
-        if (!res.ok) {
-          return { budgetAmount: null, worldwideAmount: null, budgetUndisclosed: true };
-        }
-        const html = await res.text();
-        return parseBoxOfficeMojoTitleFinancials(html);
-      } catch {
-        return { budgetAmount: null, worldwideAmount: null, budgetUndisclosed: true };
-      }
-    }
-  );
+  if (!bomCircuitBreaker.canAttempt()) {
+    return hit?.value ?? null;
+  }
 
-  return value;
+  try {
+    const { value } = await movieCache.getOrLoad<BomTitleFinancials>(
+      cacheKey,
+      1000 * 60 * 60 * 24,
+      async () => {
+        try {
+          const res = await fetch(`https://www.boxofficemojo.com/title/${cleanId}/`, {
+            headers: {
+              'User-Agent': 'Mozilla/5.0 (compatible; CinePick/1.0)',
+              Accept: 'text/html',
+            },
+            signal: AbortSignal.timeout(2600),
+          });
+          if (res.status >= 500 || res.status === 429) {
+            const err = new Error(`BOM HTTP ${res.status}`);
+            bomCircuitBreaker.recordFailure(err);
+            throw err;
+          }
+          bomCircuitBreaker.recordSuccess();
+          if (!res.ok) {
+            return {
+              budgetAmount: null,
+              worldwideAmount: null,
+              domesticAmount: null,
+              internationalAmount: null,
+              openingWeekendAmount: null,
+              budgetUndisclosed: true,
+            };
+          }
+          const html = await res.text();
+          return parseBoxOfficeMojoTitleFinancials(html);
+        } catch (err) {
+          bomCircuitBreaker.recordFailure(err);
+          throw err;
+        }
+      }
+    );
+
+    return value;
+  } catch {
+    return hit?.value ?? null;
+  }
 }
 
 export function parseRottenTomatoesSearchHtml(html: string): RtLookupMatch[] {
@@ -376,15 +444,22 @@ export function parseRottenTomatoesScorecardHtml(html: string, sourceUrl: string
 }
 
 async function fetchRtScorecardByUrl(url: string): Promise<Rating[]> {
+  if (!rtCircuitBreaker.canAttempt()) return [];
   try {
     const res = await fetch(url, {
       headers: { 'User-Agent': 'Mozilla/5.0 (compatible; CinePick/1.0)', Accept: 'text/html' },
       signal: AbortSignal.timeout(2000),
     });
+    if (res.status >= 500 || res.status === 429) {
+      rtCircuitBreaker.recordFailure(new Error(`RT scorecard HTTP ${res.status}`));
+      return [];
+    }
+    rtCircuitBreaker.recordSuccess();
     if (!res.ok) return [];
     const html = await res.text();
     return parseRottenTomatoesScorecardHtml(html, url);
-  } catch {
+  } catch (err) {
+    rtCircuitBreaker.recordFailure(err);
     return [];
   }
 }
@@ -425,94 +500,108 @@ export async function lookupRottenTomatoesRatingsByTitle(
     return fullExisting.value;
   }
 
-  const { value } = await movieCache.getOrLoad<Rating[]>(
-    cacheKey,
-    1000 * 60 * 60 * 12,
-    async () => {
-      try {
-        // 1) Try search first so we get exact year-matched URL & instant Tomatometer score
-        const res = await fetch(
-          `https://www.rottentomatoes.com/search?search=${encodeURIComponent(cleanTitle)}`,
-          {
-            headers: {
-              'User-Agent': 'Mozilla/5.0 (compatible; CinePick/1.0)',
-              Accept: 'text/html',
-            },
-            signal: AbortSignal.timeout(1800),
+  if (!rtCircuitBreaker.canAttempt()) {
+    return existing?.value ?? [];
+  }
+
+  try {
+    const { value } = await movieCache.getOrLoad<Rating[]>(
+      cacheKey,
+      1000 * 60 * 60 * 12,
+      async () => {
+        try {
+          const res = await fetch(
+            `https://www.rottentomatoes.com/search?search=${encodeURIComponent(cleanTitle)}`,
+            {
+              headers: {
+                'User-Agent': 'Mozilla/5.0 (compatible; CinePick/1.0)',
+                Accept: 'text/html',
+              },
+              signal: AbortSignal.timeout(1800),
+            }
+          );
+
+          if (res.status >= 500 || res.status === 429) {
+            const err = new Error(`RT search HTTP ${res.status}`);
+            rtCircuitBreaker.recordFailure(err);
+            throw err;
           }
-        );
+          rtCircuitBreaker.recordSuccess();
 
-        let best: RtLookupMatch | null = null;
-        if (res.ok) {
-          const html = await res.text();
-          const rows = parseRottenTomatoesSearchHtml(html);
-          const targetNorm = normalizeTitleCompare(cleanTitle);
-          let bestScore = -1;
+          let best: RtLookupMatch | null = null;
+          if (res.ok) {
+            const html = await res.text();
+            const rows = parseRottenTomatoesSearchHtml(html);
+            const targetNorm = normalizeTitleCompare(cleanTitle);
+            let bestScore = -1;
 
-          for (const r of rows) {
-            const rowNorm = normalizeTitleCompare(r.title);
-            let matchQuality = 0;
-            if (rowNorm === targetNorm) matchQuality += 100;
-            else if (rowNorm.startsWith(targetNorm) || targetNorm.startsWith(rowNorm)) matchQuality += 60;
-            else if (rowNorm.includes(targetNorm)) matchQuality += 30;
-            else continue;
+            for (const r of rows) {
+              const rowNorm = normalizeTitleCompare(r.title);
+              let matchQuality = 0;
+              if (rowNorm === targetNorm) matchQuality += 100;
+              else if (rowNorm.startsWith(targetNorm) || targetNorm.startsWith(rowNorm)) matchQuality += 60;
+              else if (rowNorm.includes(targetNorm)) matchQuality += 30;
+              else continue;
 
-            if (year && r.year) {
-              const diff = Math.abs(year - r.year);
-              if (diff === 0) matchQuality += 50;
-              else if (diff === 1) matchQuality += 25;
-              else matchQuality -= 40;
+              if (year && r.year) {
+                const diff = Math.abs(year - r.year);
+                if (diff === 0) matchQuality += 50;
+                else if (diff === 1) matchQuality += 25;
+                else matchQuality -= 40;
+              }
+
+              if (matchQuality > bestScore) {
+                bestScore = matchQuality;
+                best = r;
+              }
+            }
+            if (bestScore < 45) best = null;
+          }
+
+          if (best) {
+            const fallbackCritic: Rating = {
+              provider: 'Rotten Tomatoes Critics',
+              providerId: 'rotten_tomatoes_critics',
+              value: best.score,
+              displayValue: `${best.score}%`,
+              scale: '100%',
+              voteCount: null,
+              sourceUrl: best.url,
+              updatedAt: new Date().toISOString(),
+              isAvailable: true,
+              attributionNote: best.certified
+                ? 'Rotten Tomatoes Certified Fresh'
+                : 'Rotten Tomatoes Tomatometer',
+            };
+
+            if (options.includeFullScorecard) {
+              const fullRatings = await fetchRtScorecardByUrl(best.url);
+              if (fullRatings.length > 0) return fullRatings;
             }
 
-            if (matchQuality > bestScore) {
-              bestScore = matchQuality;
-              best = r;
-            }
+            return [fallbackCritic];
           }
-          if (bestScore < 45) best = null;
-        }
-
-        if (best) {
-          const fallbackCritic: Rating = {
-            provider: 'Rotten Tomatoes Critics',
-            providerId: 'rotten_tomatoes_critics',
-            value: best.score,
-            displayValue: `${best.score}%`,
-            scale: '100%',
-            voteCount: null,
-            sourceUrl: best.url,
-            updatedAt: new Date().toISOString(),
-            isAvailable: true,
-            attributionNote: best.certified
-              ? 'Rotten Tomatoes Certified Fresh'
-              : 'Rotten Tomatoes Tomatometer',
-          };
 
           if (options.includeFullScorecard) {
-            const fullRatings = await fetchRtScorecardByUrl(best.url);
-            if (fullRatings.length > 0) return fullRatings;
+            for (const slug of toRtSlugCandidates(cleanTitle, year).slice(0, 2)) {
+              const url = `https://www.rottentomatoes.com/${mtKey}/${slug}`;
+              const fullRatings = await fetchRtScorecardByUrl(url);
+              if (fullRatings.length > 0) return fullRatings;
+            }
           }
 
-          return [fallbackCritic];
+          return [];
+        } catch (err) {
+          rtCircuitBreaker.recordFailure(err);
+          throw err;
         }
-
-        // 2) Fallback: direct slug scorecard (especially effective when includeFullScorecard is true)
-        if (options.includeFullScorecard) {
-          for (const slug of toRtSlugCandidates(cleanTitle, year).slice(0, 2)) {
-            const url = `https://www.rottentomatoes.com/${mtKey}/${slug}`;
-            const fullRatings = await fetchRtScorecardByUrl(url);
-            if (fullRatings.length > 0) return fullRatings;
-          }
-        }
-
-        return [];
-      } catch {
-        return [];
       }
-    }
-  );
+    );
 
-  return value;
+    return value;
+  } catch {
+    return existing?.value ?? [];
+  }
 }
 
 export async function lookupRottenTomatoesByTitle(
@@ -606,6 +695,44 @@ export function applySyncSummaryHydration(items: MovieSummary[]): MovieSummary[]
   return items;
 }
 
+export function getEnrichmentCacheKey(item: { id: string; imdbId?: string | null }): string {
+  return item.imdbId ? `imdb:${item.imdbId.toLowerCase()}` : `id:${item.id}`;
+}
+
+export async function applyEnrichmentCacheFromDb(items: MovieSummary[]): Promise<MovieSummary[]> {
+  if (items.length === 0) return items;
+  const keys = items.map((m) => getEnrichmentCacheKey(m));
+  const cachedMap = await getEnrichmentCacheBatch(keys);
+  if (cachedMap.size === 0) return items;
+
+  for (const item of items) {
+    const patch = cachedMap.get(getEnrichmentCacheKey(item));
+    if (!patch) continue;
+    if (patch.ratings?.length) {
+      mergeItemRatings(item, patch.ratings);
+    }
+    if (!item.boxOfficeAmount && patch.boxOfficeAmount) {
+      item.boxOfficeAmount = patch.boxOfficeAmount;
+    }
+    if (!item.budgetAmount && patch.budgetAmount) {
+      item.budgetAmount = patch.budgetAmount;
+    }
+    if (!item.reviewSentiment && patch.reviewSentiment) {
+      item.reviewSentiment = patch.reviewSentiment;
+    }
+    if (!item.awards && patch.awards) {
+      item.awards = patch.awards;
+    }
+    if (!item.runtime && patch.runtime) {
+      item.runtime = patch.runtime;
+    }
+    if (item.genres.length === 0 && patch.genres && patch.genres.length > 0) {
+      item.genres = patch.genres;
+    }
+  }
+  return items;
+}
+
 export function warmMovieSummariesInBackground(
   items: MovieSummary[],
   options: { enrichRtCount?: number; enrichMetascoreCount?: number } = {}
@@ -627,6 +754,7 @@ export async function hydrateMovieSummaries(
   const enrichMetascoreCount = options.enrichMetascoreCount ?? 0;
 
   applySyncSummaryHydration(items);
+  await applyEnrichmentCacheFromDb(items);
 
   const needsCinemeta = items.filter(
     (m) =>
@@ -717,51 +845,109 @@ export async function hydrateMovieSummaries(
   return items;
 }
 
-export async function getBoxOfficeMojoTop100(
-  mediaType: DiscoverMediaType = 'all',
-  page = 1
-): Promise<{
-  results: MovieSummary[];
-  totalPages: number;
-  provider: 'google_search';
-  fallbackNotice: string | null;
-}> {
-  if (!allowUnofficialSources()) throw new SourceDisabledError('Box Office Mojo');
-  if (mediaType === 'series') {
-    return {
-      results: [],
-      totalPages: 1,
-      provider: 'google_search',
-      fallbackNotice: null,
-    };
-  }
-
-  const { value: rows } = await movieCache.getOrLoad<BoxOfficeMojoRow[]>(
-    'chart:box-office-mojo:top100:v1',
+async function fetchBoxOfficeMojoChartRows(
+  cacheKey: string,
+  url: string
+): Promise<BoxOfficeMojoRow[]> {
+  const { value } = await movieCache.getOrLoad<BoxOfficeMojoRow[]>(
+    cacheKey,
     1000 * 60 * 60 * 6,
     async () => {
-      const res = await fetch('https://www.boxofficemojo.com/chart/ww_top_lifetime_gross/?area=XWW', {
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (compatible; CinePick/1.0)',
-          Accept: 'text/html',
-        },
-        signal: AbortSignal.timeout(5000),
-      });
-      if (!res.ok) {
-        throw new Error(`Box Office Mojo HTTP ${res.status}`);
+      if (!bomCircuitBreaker.canAttempt()) {
+        throw new Error('Box Office Mojo temporarily in cooldown.');
       }
-      const html = await res.text();
-      const parsed = parseBoxOfficeMojoHtml(html);
-      if (parsed.length === 0) {
-        throw new Error('Unable to parse Box Office Mojo Top 100 rows.');
+      try {
+        const res = await fetch(url, {
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (compatible; CinePick/1.0)',
+            Accept: 'text/html',
+          },
+          signal: AbortSignal.timeout(5000),
+        });
+        if (!res.ok) {
+          throw new Error(`Box Office Mojo HTTP ${res.status}`);
+        }
+        const html = await res.text();
+        const parsed = parseBoxOfficeMojoHtml(html);
+        if (parsed.length === 0) {
+          throw new Error('Unable to parse Box Office Mojo chart rows.');
+        }
+        bomCircuitBreaker.recordSuccess();
+        return parsed;
+      } catch (err) {
+        bomCircuitBreaker.recordFailure(err);
+        throw err;
       }
-      return parsed;
     }
   );
+  return value;
+}
 
-  const mapped: MovieSummary[] = rows.map((row) => {
+function matchesBoxOfficeDecade(
+  year: number | null | undefined,
+  decade: BoxOfficeDecadeFilter
+): boolean {
+  if (decade === 'all') return true;
+  if (!year) return false;
+  if (decade === '2020s') return year >= 2020;
+  if (decade === '2010s') return year >= 2010 && year <= 2019;
+  if (decade === '2000s') return year >= 2000 && year <= 2009;
+  if (decade === '1990s') return year >= 1990 && year <= 1999;
+  return year < 1990;
+}
+
+function getBoxOfficeMethodologyNote(
+  mode: BoxOfficeResearchMode,
+  lang: 'en' | 'uz'
+): string {
+  if (lang === 'uz') {
+    switch (mode) {
+      case 'domestic':
+        return 'AQSh va Kanada (Domestic) kinoprokat kassa tushumi, nominal USD qiymatida (Manba: Box Office Mojo).';
+      case 'inflation':
+        return `Inflyatsiyaga moslangan AQSh ichki kassasi: faqat tasdiqlangan AQSh ichki tushumiga (USD) AQSh BLS CPI-U yillik o'rtacha indeksi (${CPI_REFERENCE_YEAR} yil bazasi) qo'llanadi. Jahon bo'yicha ko'p valyutali yig'imlar AQSh CPI bilan ekstrapolyatsiya qilinmaydi.`;
+      case 'budget':
+        return 'Tasdiqlangan ishlab chiqarish byudjeti bo‘yicha saralangan (Manba: Box Office Mojo / Wikidata / Wikipedia). Marketing xarajatlari kirmaydi.';
+      case 'multiple':
+        return 'Kassa / Byudjet koeffitsiyenti = Jahon kassasi ÷ Ishlab chiqarish byudjeti. Bu sof foyda emas, kinoteatr ulushi va marketing xarajatlari hisobga olinmagan.';
+      case 'opening':
+        return 'AQSh kinoteatrlaridagi ochilish dam olish kunlari (Opening Weekend) rekordlari (Manba: Box Office Mojo).';
+      case 'decade':
+        return 'Tanlangan o‘n yillik davri bo‘yicha jahon kinoprokati yetakchilari (nominal USD).';
+      default:
+        return 'Jahon bo‘yicha umumiy kassa yig‘imi (Worldwide Gross, nominal USD · Box Office Mojo).';
+    }
+  }
+
+  switch (mode) {
+    case 'domestic':
+      return 'US & Canada Domestic theatrical gross in nominal USD (Source: Box Office Mojo).';
+    case 'inflation':
+      return `US Domestic gross adjusted strictly using US BLS CPI-U annual averages (${CPI_REFERENCE_YEAR} USD baseline). Worldwide multi-currency totals are not extrapolated via US CPI.`;
+    case 'budget':
+      return 'Ranked by verified production budget in nominal USD (Source: Box Office Mojo, Wikidata, Wikipedia); P&A marketing is excluded.';
+    case 'multiple':
+      return 'Gross-to-Budget Multiple = Worldwide Gross ÷ Production Budget. This is not net profit and excludes exhibitor splits and marketing costs.';
+    case 'opening':
+      return 'US & Canada opening weekend box office records in nominal USD (Source: Box Office Mojo).';
+    case 'decade':
+      return 'Top worldwide box office performers filtered by release decade in nominal USD.';
+    default:
+      return 'Top lifetime worldwide box office grosses in nominal USD (Source: Box Office Mojo).';
+  }
+}
+
+function mapBomRowsToSummaries(
+  rows: BoxOfficeMojoRow[],
+  metricKind: 'worldwide' | 'domestic' | 'opening',
+  lang: 'en' | 'uz'
+): MovieSummary[] {
+  return rows.map((row) => {
     const id = `imdb:${row.imdbId}`;
     const sync = lookupImdbRatingSync(row.imdbId);
+    const worldwideAmount = metricKind === 'worldwide' ? row.grossAmount : null;
+    const domesticAmount = metricKind === 'domestic' ? row.grossAmount : null;
+    const openingWeekendAmount = metricKind === 'opening' ? row.grossAmount : null;
     return {
       id,
       tmdbId: null,
@@ -784,28 +970,88 @@ export async function getBoxOfficeMojoTop100(
       popularity: Math.max(10, 110 - row.rank),
       mediaType: 'movie',
       chartRank: row.rank,
-      boxOfficeAmount: row.grossAmount,
+      boxOfficeAmount: worldwideAmount ?? domesticAmount ?? openingWeekendAmount ?? null,
+      boxOfficeBreakdown: buildMovieBoxOfficeBreakdown(
+        {
+          worldwideAmount,
+          domesticAmount,
+          openingWeekendAmount,
+          releaseYear: row.releaseYear,
+          sources: {
+            worldwide: worldwideAmount ? 'Box Office Mojo' : null,
+            domestic: domesticAmount ? 'Box Office Mojo' : null,
+            opening: openingWeekendAmount ? 'Box Office Mojo' : null,
+          },
+        },
+        lang
+      ),
     };
   });
+}
 
-  const hydrateBoxOfficePageFinancials = async (pageItems: MovieSummary[]) => {
-    await Promise.race([
-      Promise.allSettled([
-        hydrateBoxOfficeBatchFinancials(pageItems),
-        hydrateMovieSummaries(pageItems, {
-          timeoutMs: 1450,
-          enrichRtCount: 18,
-          enrichMetascoreCount: 18,
-        }),
-      ]),
-      new Promise((resolve) => setTimeout(resolve, 2400)),
-    ]);
-  };
+export async function getBoxOfficeMojoResearch(options: {
+  mode?: BoxOfficeResearchMode;
+  decade?: BoxOfficeDecadeFilter;
+  mediaType?: DiscoverMediaType;
+  page?: number;
+  fast?: boolean;
+  lang?: 'en' | 'uz';
+}): Promise<BoxOfficeResearchResponse> {
+  const mode: BoxOfficeResearchMode = options.mode || 'worldwide';
+  const decade: BoxOfficeDecadeFilter = options.decade || 'all';
+  const mediaType: DiscoverMediaType = options.mediaType || 'all';
+  const page = Math.max(1, options.page ?? 1);
+  const fast = Boolean(options.fast);
+  const lang = options.lang === 'uz' ? 'uz' : 'en';
+
+  if (mediaType === 'series') {
+    return {
+      mode,
+      decade,
+      results: [],
+      totalPages: 1,
+      provider: 'google_search',
+      fallbackNotice: null,
+      methodologyNote: getBoxOfficeMethodologyNote(mode, lang),
+      referenceYear: CPI_REFERENCE_YEAR,
+    };
+  }
+
+  let rows: BoxOfficeMojoRow[];
+  let metricKind: 'worldwide' | 'domestic' | 'opening' = 'worldwide';
+
+  if (mode === 'domestic' || mode === 'inflation') {
+    metricKind = 'domestic';
+    rows = await fetchBoxOfficeMojoChartRows(
+      'chart:box-office-mojo:domestic:v1',
+      'https://www.boxofficemojo.com/chart/top_lifetime_gross/?area=XDOM'
+    );
+  } else if (mode === 'opening') {
+    metricKind = 'opening';
+    rows = await fetchBoxOfficeMojoChartRows(
+      'chart:box-office-mojo:opening:v1',
+      'https://www.boxofficemojo.com/chart/top_opening_weekend/?area=XDOM'
+    );
+  } else {
+    rows = await fetchBoxOfficeMojoChartRows(
+      'chart:box-office-mojo:top100:v1',
+      'https://www.boxofficemojo.com/chart/ww_top_lifetime_gross/?area=XWW'
+    );
+  }
+
+  let pool = mapBomRowsToSummaries(rows, metricKind, lang);
+
+  if (decade !== 'all') {
+    pool = pool.filter((m) => matchesBoxOfficeDecade(m.releaseYear, decade));
+  }
 
   if (mediaType === 'animation') {
-    // Hydrate top 50 quickly to filter animated blockbusters accurately
-    await hydrateMovieSummaries(mapped.slice(0, 60), { timeoutMs: 1200 });
-    const animated = mapped.filter(
+    await hydrateMovieSummaries(pool.slice(0, 75), {
+      timeoutMs: fast ? 450 : 1200,
+      enrichRtCount: 0,
+      enrichMetascoreCount: 0,
+    });
+    pool = pool.filter(
       (m) =>
         m.mediaType === 'animation' ||
         m.genres.some((g) => /animat|anime|cartoon/i.test(g.name)) ||
@@ -813,35 +1059,107 @@ export async function getBoxOfficeMojoTop100(
           m.title
         )
     );
-    const pageSize = 18;
-    const start = (Math.max(1, page) - 1) * pageSize;
-    const paged = animated.slice(start, start + pageSize);
-    await hydrateBoxOfficePageFinancials(paged);
-    return {
-      results: paged,
-      totalPages: Math.max(1, Math.ceil(animated.length / pageSize)),
-      provider: 'google_search',
-      fallbackNotice: null,
-    };
   }
 
+  // In budget / multiple / inflation modes, ensure pool has cached/hydrated financials before sorting
+  if (mode === 'budget' || mode === 'multiple' || mode === 'inflation') {
+    await Promise.race([
+      hydrateBoxOfficeBatchFinancials(pool.slice(0, 48), lang, {
+        requireBomBreakdown: mode === 'inflation',
+      }),
+      new Promise((resolve) => setTimeout(resolve, fast ? 750 : 2100)),
+    ]);
+
+    if (mode === 'budget') {
+      pool = pool
+        .filter((m) => typeof m.budgetAmount === 'number' && m.budgetAmount > 0)
+        .sort((a, b) => (b.budgetAmount || 0) - (a.budgetAmount || 0));
+    } else if (mode === 'multiple') {
+      pool = pool
+        .filter((m) => {
+          const mult = m.boxOfficeBreakdown?.grossToBudgetMultiple;
+          return typeof mult === 'number' && mult > 0 && (m.budgetAmount || 0) >= 100_000;
+        })
+        .sort(
+          (a, b) =>
+            (b.boxOfficeBreakdown?.grossToBudgetMultiple || 0) -
+            (a.boxOfficeBreakdown?.grossToBudgetMultiple || 0)
+        );
+    } else if (mode === 'inflation') {
+      pool = pool
+        .filter((m) => Boolean(m.boxOfficeBreakdown?.inflationAdjustedDomestic?.adjustedAmount))
+        .sort(
+          (a, b) =>
+            (b.boxOfficeBreakdown?.inflationAdjustedDomestic?.adjustedAmount || 0) -
+            (a.boxOfficeBreakdown?.inflationAdjustedDomestic?.adjustedAmount || 0)
+        );
+    }
+  }
+
+  const reRanked = pool.map((item, idx) => ({
+    ...item,
+    chartRank: idx + 1,
+  }));
+
   const pageSize = 18;
-  const safePage = Math.max(1, page);
-  const start = (safePage - 1) * pageSize;
-  const paged = mapped.slice(start, start + pageSize);
-  await hydrateBoxOfficePageFinancials(paged);
+  const start = (page - 1) * pageSize;
+  const paged = reRanked.slice(start, start + pageSize);
+
+  await Promise.race([
+    Promise.allSettled([
+      hydrateBoxOfficeBatchFinancials(paged, lang, { requireBomBreakdown: !fast }),
+      hydrateMovieSummaries(paged, {
+        timeoutMs: fast ? 400 : 1300,
+        enrichRtCount: fast ? 0 : 18,
+        enrichMetascoreCount: fast ? 0 : 18,
+      }),
+    ]),
+    new Promise((resolve) => setTimeout(resolve, fast ? 500 : 2200)),
+  ]);
 
   return {
+    mode,
+    decade,
     results: paged,
-    totalPages: Math.max(1, Math.ceil(mapped.length / pageSize)),
+    totalPages: Math.max(1, Math.ceil(reRanked.length / pageSize)),
     provider: 'google_search',
     fallbackNotice: null,
+    methodologyNote: getBoxOfficeMethodologyNote(mode, lang),
+    referenceYear: CPI_REFERENCE_YEAR,
+  };
+}
+
+export async function getBoxOfficeMojoTop100(
+  mediaType: DiscoverMediaType = 'all',
+  page = 1,
+  fast = false,
+  lang: 'en' | 'uz' = 'en'
+): Promise<{
+  results: MovieSummary[];
+  totalPages: number;
+  provider: 'google_search';
+  fallbackNotice: string | null;
+}> {
+  const res = await getBoxOfficeMojoResearch({
+    mode: 'worldwide',
+    decade: 'all',
+    mediaType,
+    page,
+    fast,
+    lang,
+  });
+  return {
+    results: res.results,
+    totalPages: res.totalPages,
+    provider: 'google_search',
+    fallbackNotice: res.fallbackNotice,
   };
 }
 
 export async function getImdbTop100Chart(
   mediaType: DiscoverMediaType = 'all',
-  page = 1
+  page = 1,
+  fast = false
 ): Promise<{
   results: MovieSummary[];
   totalPages: number;
@@ -959,6 +1277,7 @@ export async function getImdbTop100Chart(
   const rankedTop100 = filtered.slice(0, 100).map((m, idx) => ({
     ...m,
     chartRank: idx + 1,
+    ratings: [...m.ratings],
   }));
 
   const pageSize = 18;
@@ -966,9 +1285,9 @@ export async function getImdbTop100Chart(
   const start = (safePage - 1) * pageSize;
   const paged = rankedTop100.slice(start, start + pageSize);
   await hydrateMovieSummaries(paged, {
-    timeoutMs: 1200,
-    enrichRtCount: 18,
-    enrichMetascoreCount: 18,
+    timeoutMs: fast ? 400 : 1200,
+    enrichRtCount: fast ? 0 : 18,
+    enrichMetascoreCount: fast ? 0 : 18,
   });
 
   return {
@@ -981,7 +1300,8 @@ export async function getImdbTop100Chart(
 
 export async function getRottenTomatoesTopChart(
   mediaType: DiscoverMediaType = 'all',
-  page = 1
+  page = 1,
+  fast = false
 ): Promise<{
   results: MovieSummary[];
   totalPages: number;
@@ -996,22 +1316,26 @@ export async function getRottenTomatoesTopChart(
     cacheKey,
     1000 * 60 * 60 * 4,
     async () => {
+      if (!rtCircuitBreaker.canAttempt()) {
+        throw new Error('Rotten Tomatoes chart temporarily in cooldown.');
+      }
       const collected: MovieSummary[] = [];
       let afterCursor: string | null = null;
       const seenTitles = new Set<string>();
 
-      for (let batch = 0; batch < 3; batch += 1) {
-        const url: string = `https://www.rottentomatoes.com/cnapi/browse/${kindKey}/critics:certified_fresh~sort:popular${
-          afterCursor ? `?after=${encodeURIComponent(afterCursor)}` : ''
-        }`;
-        const data: RtBrowseResponse = await fetchJsonWithRetry<RtBrowseResponse>(
-          'Rotten Tomatoes Browse',
-          url,
-          { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; CinePick/1.0)', Accept: 'application/json' } },
-          { timeoutMs: 3200, retries: 0 }
-        );
+      try {
+        for (let batch = 0; batch < 3; batch += 1) {
+          const url: string = `https://www.rottentomatoes.com/cnapi/browse/${kindKey}/critics:certified_fresh~sort:popular${
+            afterCursor ? `?after=${encodeURIComponent(afterCursor)}` : ''
+          }`;
+          const data: RtBrowseResponse = await fetchJsonWithRetry<RtBrowseResponse>(
+            'Rotten Tomatoes Browse',
+            url,
+            { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; CinePick/1.0)', Accept: 'application/json' } },
+            { timeoutMs: 3200, retries: 0 }
+          );
 
-        const list = data.grid?.list || [];
+          const list = data.grid?.list || [];
         for (const item of list) {
           const title = item.title?.trim();
           if (!title) continue;
@@ -1089,9 +1413,13 @@ export async function getRottenTomatoesTopChart(
 
         if (!data.pageInfo?.hasNextPage || !data.pageInfo?.endCursor) break;
         afterCursor = data.pageInfo.endCursor;
+        }
+        rtCircuitBreaker.recordSuccess();
+        return collected;
+      } catch (err) {
+        rtCircuitBreaker.recordFailure(err);
+        throw err;
       }
-
-      return collected;
     }
   );
 
@@ -1100,78 +1428,83 @@ export async function getRottenTomatoesTopChart(
   const start = (safePage - 1) * pageSize;
   const paged = fullList.slice(start, start + pageSize).map((item) => ({ ...item, ratings: [...item.ratings] }));
 
-  // Hydrate IMDb rating + Metascore + genres/runtime for RT chart items quickly
-  await Promise.race([
-    Promise.allSettled([
-      ...paged.map(async (item) => {
-        if (!item.imdbId) {
-          try {
-            const firstLetter = item.title
-              .normalize('NFKD')
-              .replace(/[^a-z0-9]/gi, '')
-              .charAt(0)
-              .toLowerCase();
-            if (firstLetter) {
-              const imdbUrl = `https://v3.sg.media-imdb.com/suggestion/${firstLetter}/${encodeURIComponent(
-                item.title.slice(0, 60)
-              )}.json`;
-              const suggestRes = await fetch(imdbUrl, { signal: AbortSignal.timeout(1100) });
-              if (suggestRes.ok) {
-                const json = (await suggestRes.json()) as {
-                  d?: Array<{ id?: string; l?: string; y?: number }>;
-                };
-                const targetNorm = normalizeTitleCompare(item.title);
-                const match =
-                  (json.d || []).find(
-                    (cand) =>
-                      cand.id?.startsWith('tt') &&
-                      normalizeTitleCompare(cand.l || '') === targetNorm &&
-                      (!item.releaseYear || !cand.y || Math.abs(item.releaseYear - cand.y) <= 1)
-                  ) ||
-                  (json.d || []).find(
-                    (cand) =>
-                      cand.id?.startsWith('tt') &&
-                      (!item.releaseYear || !cand.y || Math.abs(item.releaseYear - cand.y) <= 2)
-                  );
-                if (match?.id) {
-                  item.imdbId = match.id;
-                  const sync = lookupImdbRatingSync(match.id);
-                  if (sync) {
-                    mergeItemRatings(item, [
-                      buildImdbRatingObj(match.id, sync.rating, sync.votes, 'IMDb Official Dataset'),
-                    ]);
+  applySyncSummaryHydration(paged);
+  await applyEnrichmentCacheFromDb(paged);
+
+  if (!fast) {
+    // Hydrate IMDb rating + Metascore + genres/runtime for RT chart items quickly
+    await Promise.race([
+      Promise.allSettled([
+        ...paged.map(async (item) => {
+          if (!item.imdbId) {
+            try {
+              const firstLetter = item.title
+                .normalize('NFKD')
+                .replace(/[^a-z0-9]/gi, '')
+                .charAt(0)
+                .toLowerCase();
+              if (firstLetter) {
+                const imdbUrl = `https://v3.sg.media-imdb.com/suggestion/${firstLetter}/${encodeURIComponent(
+                  item.title.slice(0, 60)
+                )}.json`;
+                const suggestRes = await fetch(imdbUrl, { signal: AbortSignal.timeout(1100) });
+                if (suggestRes.ok) {
+                  const json = (await suggestRes.json()) as {
+                    d?: Array<{ id?: string; l?: string; y?: number }>;
+                  };
+                  const targetNorm = normalizeTitleCompare(item.title);
+                  const match =
+                    (json.d || []).find(
+                      (cand) =>
+                        cand.id?.startsWith('tt') &&
+                        normalizeTitleCompare(cand.l || '') === targetNorm &&
+                        (!item.releaseYear || !cand.y || Math.abs(item.releaseYear - cand.y) <= 1)
+                    ) ||
+                    (json.d || []).find(
+                      (cand) =>
+                        cand.id?.startsWith('tt') &&
+                        (!item.releaseYear || !cand.y || Math.abs(item.releaseYear - cand.y) <= 2)
+                    );
+                  if (match?.id) {
+                    item.imdbId = match.id;
+                    const sync = lookupImdbRatingSync(match.id);
+                    if (sync) {
+                      mergeItemRatings(item, [
+                        buildImdbRatingObj(match.id, sync.rating, sync.votes, 'IMDb Official Dataset'),
+                      ]);
+                    }
                   }
                 }
               }
-            }
-          } catch {
-            // non-fatal
-          }
-        }
-        const mcData = await lookupMetacriticByTitle(item.title, item.mediaType ?? null, item.releaseYear).catch(
-          () => ({ ratings: [], sentiment: null })
-        );
-        if (mcData.ratings.length > 0) {
-          mergeItemRatings(item, mcData.ratings);
-          if (!item.reviewSentiment && mcData.sentiment) item.reviewSentiment = mcData.sentiment;
-        }
-        if (item.imdbId && (item.genres.length === 0 || !item.runtime)) {
-          const meta = await lookupCinemetaMetadata(item.imdbId, item.mediaType ?? null).catch(() => null);
-          if (meta) {
-            if (!item.runtime && meta.runtime) item.runtime = meta.runtime;
-            if (item.genres.length === 0 && meta.genres.length > 0) {
-              item.genres = meta.genres.map((name, idx) => ({ id: idx + 1, name }));
-            }
-            if (!item.overview && meta.description) item.overview = meta.description;
-            if (meta.rating && !item.ratings.some((r) => r.providerId === 'imdb_omdb' && r.isAvailable)) {
-              mergeItemRatings(item, [meta.rating]);
+            } catch {
+              // non-fatal
             }
           }
-        }
-      }),
-    ]),
-    new Promise((resolve) => setTimeout(resolve, 1450)),
-  ]);
+          const mcData = await lookupMetacriticByTitle(item.title, item.mediaType ?? null, item.releaseYear).catch(
+            () => ({ ratings: [], sentiment: null })
+          );
+          if (mcData.ratings.length > 0) {
+            mergeItemRatings(item, mcData.ratings);
+            if (!item.reviewSentiment && mcData.sentiment) item.reviewSentiment = mcData.sentiment;
+          }
+          if (item.imdbId && (item.genres.length === 0 || !item.runtime)) {
+            const meta = await lookupCinemetaMetadata(item.imdbId, item.mediaType ?? null).catch(() => null);
+            if (meta) {
+              if (!item.runtime && meta.runtime) item.runtime = meta.runtime;
+              if (item.genres.length === 0 && meta.genres.length > 0) {
+                item.genres = meta.genres.map((name, idx) => ({ id: idx + 1, name }));
+              }
+              if (!item.overview && meta.description) item.overview = meta.description;
+              if (meta.rating && !item.ratings.some((r) => r.providerId === 'imdb_omdb' && r.isAvailable)) {
+                mergeItemRatings(item, [meta.rating]);
+              }
+            }
+          }
+        }),
+      ]),
+      new Promise((resolve) => setTimeout(resolve, 1450)),
+    ]);
+  }
 
   return {
     results: paged,

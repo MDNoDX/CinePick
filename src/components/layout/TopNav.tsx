@@ -15,10 +15,10 @@ import {
 } from 'lucide-react';
 import type { User as FirebaseUser } from 'firebase/auth';
 import type { AppView } from '../../hooks/useCinePickStore';
-import { BrandWordmark } from './BrandMark';
 import { getAutoAvatarStyle } from '../../lib/assets';
 import { type AppLanguage, COPY } from '../../lib/i18n';
 import type { MovieList, ThemeMode, UserProfile } from '../../types/movie';
+import { CinePickLogo } from '../common/CinePickLogo';
 import { StyledSelect } from '../common/StyledSelect';
 
 interface TopNavProps {
@@ -95,7 +95,10 @@ export function TopNav({
             onClick={() => onNavigate('home')}
             className="font-display inline-flex min-h-[40px] items-center gap-2 text-lg font-bold tracking-tight text-[var(--text-primary)] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] rounded-md px-1"
           >
-            <BrandWordmark />
+            <CinePickLogo className="h-6 w-6 shrink-0" />
+            <span>
+              Cine<span className="text-[var(--accent)]">Pick</span>
+            </span>
           </button>
 
           {/* Desktop 5-item Navigation */}
@@ -159,7 +162,15 @@ export function TopNav({
                     ? "Exit Fullscreen (F)"
                     : "Enter Fullscreen (F)"
                 }
-                aria-label="Toggle Fullscreen"
+                aria-label={
+                  lang === 'uz'
+                    ? isFullscreen || fitView
+                      ? "To'liq ekrandan chiqish"
+                      : "Butun ekranni qoplash"
+                    : isFullscreen || fitView
+                    ? 'Exit Fullscreen'
+                    : 'Enter Fullscreen'
+                }
                 className={`hidden h-10 w-10 items-center justify-center rounded-xl border transition-colors md:inline-flex ${
                   isFullscreen || fitView
                     ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)] shadow-sm'
@@ -175,7 +186,7 @@ export function TopNav({
               onClick={cycleTheme}
               title={`${t.profile.themeTitle}: ${t.theme[theme]}`}
               aria-label={`${t.profile.themeTitle}: ${t.theme[theme]}`}
-              className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] transition-colors"
+              className="inline-flex h-11 w-11 sm:h-10 sm:w-10 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] transition-colors"
             >
               {theme === 'dark' ? (
                 <Moon className="h-4 w-4 text-[var(--accent)]" />
@@ -193,7 +204,7 @@ export function TopNav({
               onClick={() => onChangeLang(lang === 'uz' ? 'en' : 'uz')}
               title={lang === 'uz' ? "Switch to English" : "O'zbek tiliga o'tish"}
               aria-label={t.langToggle.label}
-              className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-60 transition-colors whitespace-nowrap"
+              className="inline-flex h-11 sm:h-10 items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-60 transition-colors whitespace-nowrap"
             >
               {languageSwitching ? (
                 <Loader2 className="h-4 w-4 animate-spin text-[var(--accent)]" />
@@ -234,11 +245,11 @@ export function TopNav({
               <button
                 type="button"
                 onClick={onSignInGoogle}
-                className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3.5 text-xs font-semibold text-[var(--accent-ink)] hover:bg-[var(--accent-hover)] transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex h-11 sm:h-10 items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3.5 text-xs font-semibold text-[var(--accent-ink)] hover:bg-[var(--accent-hover)] transition-colors whitespace-nowrap shrink-0"
               >
                 <User className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">{t.common.signInGoogle}</span>
-                <span className="sm:hidden">Sign in</span>
+                <span className="sm:hidden">{lang === 'uz' ? 'Kirish' : 'Sign in'}</span>
               </button>
             )}
           </div>

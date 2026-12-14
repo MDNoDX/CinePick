@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, ne } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, ne, sql } from 'drizzle-orm';
 import type { DecodedIdToken } from 'firebase-admin/auth';
 import { db } from './index.ts';
 import {
@@ -8,8 +8,10 @@ import {
   customLists,
   duelSessions,
   duelTasteEvents,
+  enrichmentCache,
   localizedMovieCache,
   movieUserStates,
+  sharedLists,
   users,
 } from './schema.ts';
 import type {
@@ -19,11 +21,16 @@ import type {
   DuelTasteEvent,
   Genre,
   Movie,
+  MovieBatchEnrichmentPatch,
+  MovieBoxOfficeBreakdown,
   MovieList,
   MovieSummary,
   MovieUserState,
+  PersonProfileDetail,
+  Rating,
   ScoringWeights,
   SelectionItem,
+  SharedRankingSnapshot,
   ThemeMode,
   UserPreferences,
   UserProfile,
@@ -1057,3 +1064,385 @@ export async function importUserSnapshot(
     throw new Error('Failed to import backup snapshot.', { cause: error });
   }
 }
+
+export function mergeCachedRatingsSafe(
+  existing: Rating[] | undefined,
+  incoming: Rating[] | undefined
+): Rating[] {
+  const map = new Map<string, Rating>();
+  for (const r of existing || []) {
+    if (!r?.providerId || !r.isAvailable) continue;
+    map.set(r.providerId, r);
+  }
+  for (const r of incoming || []) {
+    if (!r?.providerId || !r.isAvailable) continue;
+    const prev = map.get(r.providerId);
+    if (!prev) {
+      map.set(r.providerId, r);
+      continue;
+    }
+    const prevScore = prev.breakdown ? 1 : 0;
+    const nextScore = r.breakdown ? 1 : 0;
+    const nextNewer =
+      Boolean(r.updatedAt && prev.updatedAt && Date.parse(r.updatedAt) >= Date.parse(prev.updatedAt));
+    if (nextScore > prevScore || (nextScore === prevScore && nextNewer)) {
+      map.set(r.providerId, r);
+    }
+  }
+  return Array.from(map.values());
+}
+
+export interface EnrichmentCacheEntryInput {
+  cacheKey: string;
+  imdbId?: string | null;
+  ratings: Rating[];
+  boxOfficeAmount?: number | null;
+  budgetAmount?: number | null;
+  reviewSentiment?: string | null;
+  awards?: string | null;
+  runtime?: number | null;
+  genres?: Genre[];
+}
+
+export async function getEnrichmentCacheBatch(
+  cacheKeys: string[],
+  maxAgeMs = 1000 * 60 * 60 * 24
+): Promise<Map<string, MovieBatchEnrichmentPatch>> {
+  const result = new Map<string, MovieBatchEnrichmentPatch>();
+  const cleanKeys = Array.from(new Set(cacheKeys.filter(Boolean))).slice(0, 80);
+  if (cleanKeys.length === 0) return result;
+
+  try {
+    const rows = await db
+      .select()
+      .from(enrichmentCache)
+      .where(inArray(enrichmentCache.cacheKey, cleanKeys));
+
+    const ratingsCutoff = Date.now() - maxAgeMs;
+    const structuralCutoff = Date.now() - Math.max(maxAgeMs, 1000 * 60 * 60 * 24 * 7);
+
+    for (const row of rows) {
+      const updatedMs = row.updatedAt.getTime();
+      if (updatedMs < structuralCutoff) continue;
+      // Ratings stay fresh within maxAgeMs (default 24h) while financials/runtime/genres hold 7d
+      const ratingsFresh = updatedMs >= ratingsCutoff;
+      result.set(row.cacheKey, {
+        ratings: ratingsFresh ? row.ratingsJson || [] : (row.ratingsJson || []).filter((r) => r.isAvailable),
+        boxOfficeAmount: row.boxOfficeAmount ?? null,
+        budgetAmount: row.budgetAmount ?? null,
+        reviewSentiment: row.reviewSentiment ?? null,
+        awards: row.awards ?? null,
+        runtime: row.runtime ?? null,
+        genres: row.genresJson || [],
+      });
+    }
+  } catch {
+    // Graceful no-op when Cloud SQL env vars are absent (e.g., standalone unit tests)
+  }
+  return result;
+}
+
+export async function saveEnrichmentCacheBatch(entries: EnrichmentCacheEntryInput[]): Promise<void> {
+  if (entries.length === 0) return;
+  const now = new Date();
+  const deduped = new Map<string, EnrichmentCacheEntryInput>();
+  for (const e of entries) {
+    if (!e.cacheKey) continue;
+    const prev = deduped.get(e.cacheKey);
+    if (!prev) {
+      deduped.set(e.cacheKey, e);
+    } else {
+      deduped.set(e.cacheKey, {
+        cacheKey: e.cacheKey,
+        imdbId: e.imdbId ?? prev.imdbId ?? null,
+        ratings: mergeCachedRatingsSafe(prev.ratings, e.ratings),
+        boxOfficeAmount: e.boxOfficeAmount ?? prev.boxOfficeAmount ?? null,
+        budgetAmount: e.budgetAmount ?? prev.budgetAmount ?? null,
+        reviewSentiment: e.reviewSentiment ?? prev.reviewSentiment ?? null,
+        awards: e.awards ?? prev.awards ?? null,
+        runtime: e.runtime ?? prev.runtime ?? null,
+        genres: e.genres && e.genres.length > 0 ? e.genres : prev.genres || [],
+      });
+    }
+  }
+  if (deduped.size === 0) return;
+
+  try {
+    const keys = Array.from(deduped.keys());
+    const existingRows = await db
+      .select()
+      .from(enrichmentCache)
+      .where(inArray(enrichmentCache.cacheKey, keys));
+    const existingMap = new Map(existingRows.map((row) => [row.cacheKey, row]));
+
+    const valuesToUpsert = Array.from(deduped.values()).map((entry) => {
+      const prev = existingMap.get(entry.cacheKey);
+      return {
+        cacheKey: entry.cacheKey,
+        imdbId: entry.imdbId ?? prev?.imdbId ?? null,
+        ratingsJson: mergeCachedRatingsSafe(prev?.ratingsJson, entry.ratings),
+        boxOfficeAmount: entry.boxOfficeAmount ?? prev?.boxOfficeAmount ?? null,
+        budgetAmount: entry.budgetAmount ?? prev?.budgetAmount ?? null,
+        reviewSentiment: entry.reviewSentiment ?? prev?.reviewSentiment ?? null,
+        awards: entry.awards ?? prev?.awards ?? null,
+        runtime: entry.runtime ?? prev?.runtime ?? null,
+        genresJson:
+          entry.genres && entry.genres.length > 0 ? entry.genres : prev?.genresJson || [],
+        updatedAt: now,
+      };
+    });
+
+    await db
+      .insert(enrichmentCache)
+      .values(valuesToUpsert)
+      .onConflictDoUpdate({
+        target: enrichmentCache.cacheKey,
+        set: {
+          imdbId: sql`excluded.imdb_id`,
+          ratingsJson: sql`excluded.ratings_json`,
+          boxOfficeAmount: sql`excluded.box_office_amount`,
+          budgetAmount: sql`excluded.budget_amount`,
+          reviewSentiment: sql`excluded.review_sentiment`,
+          awards: sql`excluded.awards`,
+          runtime: sql`excluded.runtime`,
+          genresJson: sql`excluded.genres_json`,
+          updatedAt: sql`excluded.updated_at`,
+        },
+      });
+  } catch {
+    // Non-fatal L2 cache write failure
+  }
+}
+
+export async function getFinancialBreakdownCacheBatch(
+  imdbIds: string[],
+  maxAgeMs = 1000 * 60 * 60 * 24 * 7
+): Promise<Map<string, MovieBoxOfficeBreakdown>> {
+  const map = new Map<string, MovieBoxOfficeBreakdown>();
+  const cleanIds = Array.from(new Set(imdbIds.filter((id) => /^tt\d{5,}$/i.test(id)))).slice(0, 60);
+  if (cleanIds.length === 0) return map;
+
+  const keys = cleanIds.map((id) => `fin:v2:${id.toLowerCase()}`);
+  try {
+    const rows = await db
+      .select()
+      .from(localizedMovieCache)
+      .where(inArray(localizedMovieCache.cacheKey, keys));
+    const cutoff = Date.now() - maxAgeMs;
+    for (const row of rows) {
+      if (row.updatedAt.getTime() < cutoff) continue;
+      const imdbId = row.movieId;
+      const raw = row.payloadJson as unknown as { breakdown?: MovieBoxOfficeBreakdown } | null;
+      if (imdbId && raw?.breakdown) {
+        map.set(imdbId, raw.breakdown);
+      }
+    }
+  } catch {
+    // Graceful no-op when DB is unavailable
+  }
+  return map;
+}
+
+export async function saveFinancialBreakdownCacheBatch(
+  entries: Array<{ imdbId: string; breakdown: MovieBoxOfficeBreakdown }>
+): Promise<void> {
+  const clean = entries.filter((e) => /^tt\d{5,}$/i.test(e.imdbId));
+  if (clean.length === 0) return;
+
+  const now = new Date();
+  const deduped = new Map<string, { imdbId: string; breakdown: MovieBoxOfficeBreakdown }>();
+  for (const e of clean) {
+    deduped.set(e.imdbId.toLowerCase(), {
+      imdbId: e.imdbId.toLowerCase(),
+      breakdown: e.breakdown,
+    });
+  }
+
+  try {
+    const keys = Array.from(deduped.keys()).map((id) => `fin:v2:${id}`);
+    const existingRows = await db
+      .select()
+      .from(localizedMovieCache)
+      .where(inArray(localizedMovieCache.cacheKey, keys));
+    const existingMap = new Map(existingRows.map((row) => [row.cacheKey, row]));
+
+    const values = Array.from(deduped.values()).map(({ imdbId, breakdown }) => {
+      const cacheKey = `fin:v2:${imdbId}`;
+      const prevRaw = existingMap.get(cacheKey)?.payloadJson as unknown as
+        | { breakdown?: MovieBoxOfficeBreakdown }
+        | undefined;
+      const prev = prevRaw?.breakdown;
+      const merged: MovieBoxOfficeBreakdown = {
+        worldwideAmount: breakdown.worldwideAmount ?? prev?.worldwideAmount ?? null,
+        domesticAmount: breakdown.domesticAmount ?? prev?.domesticAmount ?? null,
+        internationalAmount: breakdown.internationalAmount ?? prev?.internationalAmount ?? null,
+        openingWeekendAmount: breakdown.openingWeekendAmount ?? prev?.openingWeekendAmount ?? null,
+        budgetAmount: breakdown.budgetAmount ?? prev?.budgetAmount ?? null,
+        grossToBudgetMultiple: breakdown.grossToBudgetMultiple ?? prev?.grossToBudgetMultiple ?? null,
+        budgetUndisclosed: breakdown.budgetUndisclosed ?? prev?.budgetUndisclosed,
+        inflationAdjustedDomestic: breakdown.inflationAdjustedDomestic ?? prev?.inflationAdjustedDomestic ?? null,
+        inflationUnavailableReason: breakdown.inflationUnavailableReason ?? prev?.inflationUnavailableReason ?? null,
+        sources: {
+          worldwide: breakdown.sources.worldwide ?? prev?.sources?.worldwide ?? null,
+          domestic: breakdown.sources.domestic ?? prev?.sources?.domestic ?? null,
+          opening: breakdown.sources.opening ?? prev?.sources?.opening ?? null,
+          budget: breakdown.sources.budget ?? prev?.sources?.budget ?? null,
+        },
+      };
+      return {
+        cacheKey,
+        movieId: imdbId,
+        lang: 'en',
+        region: 'US',
+        sourceLang: 'en',
+        sourceVersion: 'fin_v2',
+        translationVersion: 'fin_v2',
+        translationMethod: 'provider_financials',
+        title: imdbId,
+        overview: '',
+        awards: null,
+        genresJson: [] as Genre[],
+        payloadJson: { breakdown: merged } as unknown as Movie,
+        updatedAt: now,
+      };
+    });
+
+    await db
+      .insert(localizedMovieCache)
+      .values(values)
+      .onConflictDoUpdate({
+        target: localizedMovieCache.cacheKey,
+        set: {
+          payloadJson: sql`excluded.payload_json`,
+          updatedAt: sql`excluded.updated_at`,
+        },
+      });
+  } catch {
+    // Non-fatal
+  }
+}
+
+export async function getPersonProfileCache(
+  cacheKey: string,
+  maxAgeMs = 1000 * 60 * 60 * 24 * 7
+): Promise<PersonProfileDetail | null> {
+  try {
+    const [row] = await db
+      .select()
+      .from(localizedMovieCache)
+      .where(eq(localizedMovieCache.cacheKey, cacheKey))
+      .limit(1);
+    if (!row || row.updatedAt.getTime() < Date.now() - maxAgeMs) return null;
+    const raw = row.payloadJson as unknown as { person?: PersonProfileDetail } | null;
+    return raw?.person ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function savePersonProfileCache(
+  cacheKey: string,
+  lang: 'en' | 'uz',
+  person: PersonProfileDetail
+): Promise<void> {
+  try {
+    await db
+      .insert(localizedMovieCache)
+      .values({
+        cacheKey,
+        movieId: `person:${person.id || person.name}`,
+        lang,
+        region: 'US',
+        sourceLang: 'en',
+        sourceVersion: 'person_v1',
+        translationVersion: 'person_v1',
+        translationMethod: 'provider_person',
+        title: person.name,
+        overview: person.bio || '',
+        awards: null,
+        genresJson: [],
+        payloadJson: { person } as unknown as Movie,
+        updatedAt: new Date(),
+      })
+      .onConflictDoUpdate({
+        target: localizedMovieCache.cacheKey,
+        set: {
+          payloadJson: sql`excluded.payload_json`,
+          updatedAt: sql`excluded.updated_at`,
+        },
+      });
+  } catch {
+    // Non-fatal
+  }
+}
+
+export async function createSharedRankingRecord(input: {
+  slug: string;
+  userId?: number | null;
+  title: string;
+  creatorName?: string;
+  winnerId?: string | null;
+  items: MovieSummary[];
+  ratingsMap: Record<string, number>;
+}): Promise<SharedRankingSnapshot> {
+  const now = new Date();
+  const snapshot: SharedRankingSnapshot = {
+    slug: input.slug,
+    title: input.title,
+    creatorName: input.creatorName || '',
+    winnerId: input.winnerId ?? null,
+    items: input.items,
+    ratingsMap: input.ratingsMap,
+    viewCount: 0,
+    createdAt: now.toISOString(),
+  };
+
+  try {
+    await db.insert(sharedLists).values({
+      slug: input.slug,
+      userId: input.userId ?? null,
+      title: input.title,
+      creatorName: input.creatorName || '',
+      winnerId: input.winnerId ?? null,
+      itemsJson: input.items,
+      ratingsMapJson: input.ratingsMap,
+      viewCount: 0,
+      createdAt: now,
+    });
+  } catch {
+    // Allow fallback to in-memory cache if DB is unavailable
+  }
+
+  return snapshot;
+}
+
+export async function getSharedRankingRecord(slug: string): Promise<SharedRankingSnapshot | null> {
+  try {
+    const [row] = await db
+      .select()
+      .from(sharedLists)
+      .where(eq(sharedLists.slug, slug))
+      .limit(1);
+    if (!row) return null;
+
+    void db
+      .update(sharedLists)
+      .set({ viewCount: sql`${sharedLists.viewCount} + 1` })
+      .where(eq(sharedLists.slug, slug))
+      .catch(() => {});
+
+    return {
+      slug: row.slug,
+      title: row.title,
+      creatorName: row.creatorName,
+      winnerId: row.winnerId ?? null,
+      items: row.itemsJson || [],
+      ratingsMap: row.ratingsMapJson || {},
+      viewCount: row.viewCount + 1,
+      createdAt: row.createdAt.toISOString(),
+    };
+  } catch {
+    return null;
+  }
+}
+

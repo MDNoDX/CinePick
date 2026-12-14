@@ -377,7 +377,7 @@ export function AssistantView({
       {/* Main Chat Pane */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Top Bar inside Chat */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-4 py-3">
+        <div className="cp-hero-glow flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-4 py-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"

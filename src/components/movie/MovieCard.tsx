@@ -276,7 +276,7 @@ export function MovieCard({
                   onClick={() => setMenuOpen((v) => !v)}
                   aria-label={t.common.moreInfo}
                   aria-expanded={menuOpen}
-                  className="-mr-1 -mt-1 flex h-9 w-9 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-inset)] hover:text-[var(--text-primary)]"
+                  className="flex h-11 w-11 sm:h-7 sm:w-7 -mr-2 sm:mr-0 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-inset)] hover:text-[var(--text-primary)]"
                 >
                   <MoreVertical className="h-4 w-4" />
                 </button>
@@ -435,7 +435,8 @@ export function MovieCard({
                   <span className="font-mono-num rounded-md border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-2 py-0.5 font-semibold text-[var(--success)]">
                     {t.common.criticsLabel}: {rtRating?.value != null ? `${Math.round(rtRating.value)}%` : '—'}
                   </span>
-                  <span className="font-mono-num rounded-md border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-2 py-0.5 font-semibold text-amber-300">
+                  <span aria-hidden="true" className="text-[var(--text-muted)]">·</span>
+                  <span className="font-mono-num font-semibold text-amber-400">
                     {t.common.audienceLabel}: {rtAudience?.value != null ? `${Math.round(rtAudience.value)}%` : '—'}
                   </span>
                 </div>
@@ -452,7 +453,8 @@ export function MovieCard({
                     {t.common.criticsLabel}:{' '}
                     {metascoreRating?.value != null ? `${Math.round(metascoreRating.value)}/100` : '—'}
                   </span>
-                  <span className="font-mono-num rounded-md border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-2 py-0.5 font-semibold text-[var(--accent)]">
+                  <span aria-hidden="true" className="text-[var(--text-muted)]">·</span>
+                  <span className="font-mono-num font-semibold text-[var(--accent)]">
                     {t.common.userScoreLabel}:{' '}
                     {metascoreUser?.value != null ? `${metascoreUser.value.toFixed(1)}/10` : '—'}
                   </span>
@@ -494,7 +496,7 @@ export function MovieCard({
         </div>
       </motion.article>
 
-      {onRateDecimal && (
+      {onRateDecimal && ratingModalOpen && (
         <ImdbRatingModal
           open={ratingModalOpen}
           title={movie.title}

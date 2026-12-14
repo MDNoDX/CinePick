@@ -1,5 +1,6 @@
 import {
   boolean,
+  doublePrecision,
   integer,
   jsonb,
   pgTable,
@@ -14,6 +15,7 @@ import type {
   Genre,
   Movie,
   MovieSummary,
+  Rating,
   ScoringWeights,
   UserPreferences,
 } from '../types/movie.ts';
@@ -190,3 +192,28 @@ export const providerCache = pgTable(
   },
   (table) => [index('provider_cache_entity_idx').on(table.provider, table.entityId)]
 );
+export const enrichmentCache = pgTable('enrichment_cache', {
+  cacheKey: text('cache_key').primaryKey(),
+  imdbId: text('imdb_id'),
+  ratingsJson: jsonb('ratings_json').$type<Rating[]>().notNull(),
+  boxOfficeAmount: doublePrecision('box_office_amount'),
+  budgetAmount: doublePrecision('budget_amount'),
+  reviewSentiment: text('review_sentiment'),
+  awards: text('awards'),
+  runtime: integer('runtime'),
+  genresJson: jsonb('genres_json').$type<Genre[]>().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const sharedLists = pgTable('shared_lists', {
+  slug: text('slug').primaryKey(),
+  userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
+  title: text('title').notNull(),
+  creatorName: text('creator_name').notNull().default(''),
+  winnerId: text('winner_id'),
+  itemsJson: jsonb('items_json').$type<MovieSummary[]>().notNull(),
+  ratingsMapJson: jsonb('ratings_map_json').$type<Record<string, number>>().notNull(),
+  viewCount: integer('view_count').notNull().default(0),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
