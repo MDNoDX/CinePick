@@ -1,3 +1,4 @@
+import { safeDecode } from '../lib/http.ts';
 import type {
   BoxOfficeDecadeFilter,
   BoxOfficeResearchMode,
@@ -466,7 +467,7 @@ export async function getMovieById(
       (id.startsWith('imdb:') ? await lookupImdbSummaryById(id) : null);
 
     const wikiFallbackTitle = id.startsWith('wiki:')
-      ? decodeURIComponent(id.slice(5))
+      ? safeDecode(id.slice(5))
           .replace(/\s*\((?:\d{4}\s+)?(?:film|TV series|animated series|miniseries)\)$/i, '')
           .trim()
       : id.startsWith('rt:')
@@ -571,7 +572,7 @@ export async function getMovieById(
         wikiFin = await lookupSingleWikipediaFinancials({
           title: resolvedTitle,
           year: resolvedYear,
-          enwikiTitle: decodeURIComponent(enSlug).replace(/_/g, ' '),
+          enwikiTitle: safeDecode(enSlug).replace(/_/g, ' '),
         }).catch(() => null);
       }
     }
@@ -1613,7 +1614,7 @@ export async function getPersonDetails(
   personIdOrName: string,
   lang: 'en' | 'uz' = 'en'
 ): Promise<PersonProfileDetail | null> {
-  const decoded = decodeURIComponent(personIdOrName).trim();
+  const decoded = safeDecode(personIdOrName).trim();
   if (!decoded) return null;
 
   const l2Key = `person:v1:${lang}:${decoded.toLowerCase()}`;

@@ -1,12 +1,10 @@
 import {
   Check,
-  Globe,
   Home,
   Layers,
   Loader2,
   Maximize2,
   Minimize2,
-  Monitor,
   Moon,
   Search,
   Sparkles,
@@ -72,11 +70,8 @@ export function TopNav({
     { id: 'profile', label: t.nav.profile },
   ];
 
-  const cycleTheme = () => {
-    const order: ThemeMode[] = ['dark', 'light', 'system'];
-    const idx = order.indexOf(theme);
-    onChangeTheme(order[(idx + 1) % order.length]);
-  };
+  const nextTheme: ThemeMode = theme === 'dark' ? 'light' : 'dark';
+  const cycleTheme = () => onChangeTheme(nextTheme);
 
   const displayName =
     [userProfile.firstName, userProfile.lastName].filter(Boolean).join(' ').trim() ||
@@ -184,35 +179,48 @@ export function TopNav({
             <button
               type="button"
               onClick={cycleTheme}
-              title={`${t.profile.themeTitle}: ${t.theme[theme]}`}
-              aria-label={`${t.profile.themeTitle}: ${t.theme[theme]}`}
+              title={lang === 'uz' ? `${t.theme[nextTheme]} rejimga o'tish` : `Switch to ${t.theme[nextTheme].toLowerCase()} mode`}
+              aria-label={lang === 'uz' ? `${t.theme[nextTheme]} rejimga o'tish` : `Switch to ${t.theme[nextTheme].toLowerCase()} mode`}
               className="inline-flex h-11 w-11 sm:h-10 sm:w-10 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] transition-colors"
             >
               {theme === 'dark' ? (
-                <Moon className="h-4 w-4 text-[var(--accent)]" />
-              ) : theme === 'light' ? (
                 <Sun className="h-4 w-4 text-[var(--accent)]" />
               ) : (
-                <Monitor className="h-4 w-4 text-[var(--accent)]" />
+                <Moon className="h-4 w-4 text-[var(--accent)]" />
               )}
             </button>
 
-            {/* Globe Icon One-Click Language Toggle */}
-            <button
-              type="button"
-              disabled={languageSwitching}
-              onClick={() => onChangeLang(lang === 'uz' ? 'en' : 'uz')}
-              title={lang === 'uz' ? "Switch to English" : "O'zbek tiliga o'tish"}
+            {/* Language: EN | UZ segmented switch, active side highlighted */}
+            <div
+              role="radiogroup"
               aria-label={t.langToggle.label}
-              className="inline-flex h-11 sm:h-10 items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-60 transition-colors whitespace-nowrap"
+              className="relative inline-grid h-11 sm:h-10 grid-cols-2 items-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1 text-xs font-bold"
             >
-              {languageSwitching ? (
-                <Loader2 className="h-4 w-4 animate-spin text-[var(--accent)]" />
-              ) : (
-                <Globe className="h-4 w-4 text-[var(--accent)]" />
-              )}
-              <span className="uppercase font-semibold">{lang}</span>
-            </button>
+              <span
+                aria-hidden="true"
+                className={`absolute inset-y-1 left-1 w-[calc(50%-4px)] rounded-lg cp-accent-btn transition-transform duration-200 ease-out motion-reduce:transition-none ${
+                  lang === 'uz' ? 'translate-x-full' : 'translate-x-0'
+                }`}
+              />
+              {(['en', 'uz'] as const).map((code) => (
+                <button
+                  key={code}
+                  type="button"
+                  role="radio"
+                  aria-checked={lang === code}
+                  onClick={() => onChangeLang(code)}
+                  title={code === 'en' ? 'English' : "O'zbekcha"}
+                  className={`relative z-[1] inline-flex h-full min-w-[38px] items-center justify-center gap-1 rounded-lg px-2 uppercase tracking-wide transition-colors ${
+                    lang === code ? 'text-[var(--accent-ink)]' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {code}
+                  {languageSwitching && lang === code && (
+                    <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                  )}
+                </button>
+              ))}
+            </div>
 
             {authUser ? (
               <button

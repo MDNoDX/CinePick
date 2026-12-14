@@ -7,7 +7,7 @@ export type RatingProviderId =
   | 'rotten_tomatoes_audience'
   | 'web_search';
 
-export type ThemeMode = 'dark' | 'light' | 'system';
+export type ThemeMode = 'dark' | 'light';
 
 export interface WebSourceLink {
   title: string;

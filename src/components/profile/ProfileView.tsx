@@ -3,7 +3,6 @@ import {
   Check,
   CheckCircle2,
   Crop,
-  Database,
   Download,
   Edit3,
   Globe,
@@ -11,7 +10,6 @@ import {
   Info,
   LogIn,
   LogOut,
-  Monitor,
   Moon,
   RefreshCw,
   RotateCcw,
@@ -27,7 +25,6 @@ import {
 import type { User as FirebaseUser } from 'firebase/auth';
 import { LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { clearServerCache } from '../../lib/api/client';
 import { getAutoAvatarStyle, getPrimaryRating, getRottenTomatoesRating, getMetacriticRating } from '../../lib/assets';
 import { ImdbBadge, RottenTomatoesCriticsBadge, MetascoreBadge } from '../common/StudioRatingBadges';
 import { type AppLanguage, COPY, translateGenreName } from '../../lib/i18n';
@@ -177,7 +174,6 @@ export function ProfileView({
 
   // Backup state
   const [confirmReset, setConfirmReset] = useState(false);
-  const [clearingCache, setClearingCache] = useState(false);
   const importInputRef = useRef<HTMLInputElement | null>(null);
 
   const allStates = Object.values(movieUserStates);
@@ -381,19 +377,6 @@ export function ProfileView({
       await onImportBackup(restored);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Invalid JSON backup', 'warning');
-    }
-  };
-
-  const handleClearCache = async () => {
-    setClearingCache(true);
-    try {
-      const res = await clearServerCache();
-      onToast(res.message, 'success');
-      onRefreshHealth();
-    } catch {
-      onToast('Cache flush failed', 'warning');
-    } finally {
-      setClearingCache(false);
     }
   };
 
@@ -1097,12 +1080,11 @@ export function ProfileView({
               <span className="block text-xs font-semibold text-[var(--text-primary)]">
                 {t.profile.themeTitle}
               </span>
-              <div className="grid grid-cols-3 gap-1.5">
+              <div className="grid grid-cols-2 gap-1.5">
                 {(
                   [
                     { id: 'dark', label: t.theme.dark, Icon: Moon },
                     { id: 'light', label: t.theme.light, Icon: Sun },
-                    { id: 'system', label: t.theme.system, Icon: Monitor },
                   ] as const
                 ).map(({ id, label, Icon }) => (
                   <button
@@ -1400,15 +1382,6 @@ export function ProfileView({
                 >
                   <RefreshCw className="h-3.5 w-3.5" />
                   <span>{t.discover.refresh}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleClearCache}
-                  disabled={clearingCache}
-                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-3 text-xs text-[var(--text-primary)]"
-                >
-                  <Database className="h-3.5 w-3.5" />
-                  <span>{t.profile.clearCacheBtn}</span>
                 </button>
               </div>
             </div>

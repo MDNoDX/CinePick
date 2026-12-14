@@ -47,6 +47,9 @@ import { ImdbRatingModal } from '../common/ImdbRatingModal';
 import {
   ImdbBadge,
   RottenTomatoesCriticsBadge,
+  RtFreshTomatoIcon,
+  RtRottenSplatIcon,
+  PopcornIcon,
 } from '../common/StudioRatingBadges';
 import { ImageLightboxModal, type LightboxImageItem } from './ImageLightboxModal';
 import { MovieArtwork } from './MovieArtwork';
@@ -589,6 +592,25 @@ export function MovieDetailModal({
                       const ib = order.indexOf(b.providerId);
                       return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
                     });
+                    // Critics and audience are separate RT metrics: say plainly when the audience one is missing.
+                    const criticIdx = ordered.findIndex((r) => r.providerId === 'rotten_tomatoes_critics');
+                    if (criticIdx !== -1 && !ordered.some((r) => r.providerId === 'rotten_tomatoes_audience')) {
+                      ordered.splice(criticIdx + 1, 0, {
+                        provider: 'Rotten Tomatoes',
+                        providerId: 'rotten_tomatoes_audience',
+                        value: null,
+                        displayValue: '',
+                        scale: '100',
+                        voteCount: null,
+                        sourceUrl: null,
+                        updatedAt: '',
+                        isAvailable: false,
+                        attributionNote:
+                          lang === 'uz'
+                            ? "Tomoshabinlar bahosi ochiq manbalarda topilmadi"
+                            : 'Audience score not found in open sources',
+                      });
+                    }
 
                     return ordered.map((r) => {
                       const b = r.breakdown;
@@ -613,11 +635,16 @@ export function MovieDetailModal({
                         ? t.detail.mcUserSubtitle
                         : null;
 
+                      const rtFresh = (r.value ?? 0) >= 60;
                       const accentClass =
                         isRtCritic
-                          ? 'text-[var(--success)]'
+                          ? rtFresh
+                            ? 'text-[#fa320a]'
+                            : 'text-[#2f9e44]'
                           : isRtAudience
-                          ? 'text-amber-300'
+                          ? rtFresh
+                            ? 'text-amber-400'
+                            : 'text-[var(--text-secondary)]'
                           : isMcCritic
                           ? 'text-sky-400'
                           : isMcUser
@@ -654,6 +681,8 @@ export function MovieDetailModal({
                           <div className="space-y-1">
                             <div className="flex items-start justify-between gap-2">
                               <div className="min-w-0 flex items-center gap-2">
+                                {isRtCritic && (rtFresh ? <RtFreshTomatoIcon className="h-5 w-5" /> : <RtRottenSplatIcon className="h-5 w-5" />)}
+                                {isRtAudience && r.isAvailable && <PopcornIcon upright={rtFresh} />}
                                 <div>
                                   <span className="block text-xs font-semibold text-[var(--text-primary)]">
                                     {titleText}

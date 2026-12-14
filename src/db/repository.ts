@@ -328,7 +328,7 @@ export async function getUserBootstrap(userId: number): Promise<UserBootstrapPay
         memberSince: userRow.createdAt.toISOString(),
       },
       language: userRow.language === 'uz' ? 'uz' : 'en',
-      theme: userRow.theme === 'light' || userRow.theme === 'system' ? userRow.theme : 'dark',
+      theme: userRow.theme === 'light' ? 'light' : 'dark',
       region: userRow.region || 'UZ',
       reduceMotion:
         userRow.reduceMotion === 'on' || userRow.reduceMotion === 'off' ? userRow.reduceMotion : 'system',

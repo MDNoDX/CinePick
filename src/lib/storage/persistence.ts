@@ -193,7 +193,10 @@ export function mergeWithDefaults(raw: Partial<PersistedState> | null | undefine
   if (!raw || typeof raw !== 'object') return DEFAULT_PERSISTED_STATE;
 
   const lang: 'en' | 'uz' = raw.language === 'uz' ? 'uz' : 'en';
-  const theme: ThemeMode = raw.theme === 'light' || raw.theme === 'system' ? raw.theme : 'dark';
+  // Legacy 'system' is resolved once to what the device shows now; the app has only light/dark.
+  const rawTheme = raw.theme as string | undefined;
+  const theme: ThemeMode =
+    rawTheme === 'light' || rawTheme === 'dark' ? rawTheme : rawTheme === 'system' ? (typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : 'dark';
   const legacySelection = Array.isArray(raw.selection) ? raw.selection : [];
   let lists: MovieList[] = [];
 

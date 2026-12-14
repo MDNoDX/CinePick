@@ -1118,3 +1118,28 @@ export const COPY = {
     },
   },
 } as const;
+
+/** Plain-language explanations of Box Office figures, shown as tooltips. */
+export function boxOfficeHelp(lang: 'en' | 'uz') {
+  return lang === 'uz'
+    ? {
+        worldwide: "Butun dunyo kinoteatrlaridagi jami tushum (nominal, inflyatsiyasiz).",
+        domestic: "Faqat AQSh va Kanada kinoteatrlaridagi tushum (Box Office Mojo bo'yicha \"domestic\").",
+        inflation: "AQSh ichki tushumi 2025-yil dollariga keltirilgan (AQSh CPI-U indeksi bo'yicha). Turli yillar filmlarini adolatli solishtirish uchun.",
+        nominal: "Chiqqan yilidagi haqiqiy dollar summasi, inflyatsiyaga tuzatilmagan.",
+        budget: "Studiya e'lon qilgan ishlab chiqarish byudjeti. Reklama xarajatlari kirmaydi.",
+        opening: "Birinchi dam olish kunlari (juma–yakshanba) AQSh/Kanadadagi tushum.",
+        multiple: (x: string) =>
+          `${x} = jahon tushumi ÷ byudjet. Film o'z byudjetidan ${x.replace('x', '')} marta ko'p yig'gan. Reklama va kinoteatr ulushi hisobga olinmagan, shuning uchun bu sof foyda emas.`,
+      }
+    : {
+        worldwide: 'Total theatrical gross from cinemas worldwide (nominal, not inflation-adjusted).',
+        domestic: 'Theatrical gross in the US and Canada only (the “domestic” market as Box Office Mojo reports it).',
+        inflation: 'US domestic gross converted to 2025 dollars using the US CPI-U index, so films from different years compare fairly.',
+        nominal: 'The actual dollars earned in the release years, not adjusted for inflation.',
+        budget: 'Production budget as reported by the studio. Marketing costs are not included.',
+        opening: 'Gross from the first weekend (Friday–Sunday) in the US and Canada.',
+        multiple: (x: string) =>
+          `${x} = worldwide gross ÷ production budget. The film earned ${x.replace('x', '')} times its budget. Marketing and the cinemas' share are not counted, so this is not profit.`,
+      };
+}

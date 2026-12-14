@@ -32,7 +32,7 @@ import {
   serializeDiscoverFiltersKey,
 } from '../lib/queries';
 import { formatLanguageLabel, formatMoneyCompact, getPrimaryRating } from '../lib/assets';
-import { type AppLanguage, COPY, getGenreLineLocalized, translateGenreName } from '../lib/i18n';
+import { type AppLanguage, boxOfficeHelp, COPY, getGenreLineLocalized, translateGenreName } from '../lib/i18n';
 import type {
   BoxOfficeDecadeFilter,
   BoxOfficeResearchMode,
@@ -346,6 +346,32 @@ export function SearchView({
     staleTime: 5 * 60_000,
   });
 
+  const discoverOptionsFor = (category: DiscoverFilters['category']) => {
+    const next: DiscoverFilters = { ...filters, category, genreId: null, genreIds: [], page: 1 };
+    return {
+      queryKey: queryKeys.discover(lang, serializeDiscoverFiltersKey(next)),
+      queryFn: ({ pageParam, signal }: { pageParam: number; signal: AbortSignal }) =>
+        discoverMoviesApi({ ...next, page: pageParam }, signal, lang, { fast: true }),
+      initialPageParam: 1,
+      getNextPageParam: (lastPage: { totalPages: number }, allPages: unknown[]) =>
+        allPages.length < (lastPage.totalPages || 1) ? allPages.length + 1 : undefined,
+      staleTime: 5 * 60_000,
+    };
+  };
+  const prefetchDiscoverCategory = (category: DiscoverFilters['category']) => {
+    if (category === filters.category) return;
+    void queryClient.prefetchInfiniteQuery(discoverOptionsFor(category));
+  };
+
+  // Once the visible list has loaded, quietly load the other quick sections so switching is instant.
+  const discoverReady = discoverQuery.isSuccess && !discoverQuery.isPlaceholderData;
+  useEffect(() => {
+    if (!discoverReady || isSearchMode) return;
+    const handle = window.setTimeout(() => DISCOVERY_CATEGORIES.forEach((c) => prefetchDiscoverCategory(c)), 700);
+    return () => window.clearTimeout(handle);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [discoverReady, lang, filters.mediaType, isSearchMode]);
+
   const studioQueryOptions = (provider: StudioChartProvider, section: StudioChartSection) => ({
     queryKey: queryKeys.studioChart(lang, provider, section, studioDecade, activeMediaType),
     queryFn: ({ pageParam, signal }: { pageParam: number; signal: AbortSignal }) =>
@@ -391,6 +417,12 @@ export function SearchView({
     placeholderData: keepPreviousData,
     enabled: isBoxOfficeMode,
     staleTime: 5 * 60_000,
+    // A cold server answers before budgets are loaded; ask again shortly until they arrive.
+    refetchInterval: (query) => {
+      const first = query.state.data?.pages?.[0]?.results;
+      const partial = Array.isArray(first) && first.length > 0 && !first.some((m) => m.budgetAmount);
+      return partial && query.state.dataUpdateCount < 6 ? 4000 : false;
+    },
   });
 
   const activeCuratedPages = studioProvider
@@ -1143,6 +1175,8 @@ export function SearchView({
                 <button
                   key={catId}
                   type="button"
+                  onPointerEnter={() => prefetchDiscoverCategory(catId)}
+                  onFocus={() => prefetchDiscoverCategory(catId)}
                   onClick={() =>
                     setFilters((prev) => ({
                       ...prev,
@@ -1607,6 +1641,11 @@ export function SearchView({
                         role="tab"
                         aria-selected={active}
                         onClick={() => setBoMode(mode)}
+                        title={(() => {
+                          const h = boxOfficeHelp(lang);
+                          if (mode === 'multiple') return h.multiple('2.5x');
+                          return mode in h ? String(h[mode as keyof typeof h]) : undefined;
+                        })()}
                         className={`min-h-[38px] sm:min-h-[32px] rounded-lg px-2.5 py-1 text-xs font-semibold transition-all whitespace-nowrap ${
                           active
                             ? 'cp-accent-btn shadow-xs'

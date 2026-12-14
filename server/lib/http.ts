@@ -93,3 +93,12 @@ export async function fetchJsonWithRetry<T>(
     true
   );
 }
+
+/** decodeURIComponent that never throws (malformed % sequences return the input). */
+export function safeDecode(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}

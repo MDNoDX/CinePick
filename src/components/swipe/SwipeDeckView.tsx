@@ -527,7 +527,7 @@ export function SwipeDeckView({
             {awardsText && (
               <p className="hidden items-start gap-1.5 text-xs leading-snug text-[var(--accent)] sm:flex">
                 <Award className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                <span className="line-clamp-2">{awardsText}</span>
+                <span className="min-w-0">{awardsText}</span>
               </p>
             )}
 

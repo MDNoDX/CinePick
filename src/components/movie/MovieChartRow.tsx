@@ -1,3 +1,4 @@
+import { InfoTip } from '../common/InfoTip';
 import React, { useState } from 'react';
 import { Check, Info, Plus, Star } from 'lucide-react';
 import type {
@@ -17,7 +18,7 @@ import {
   getRottenTomatoesAudienceRating,
   getRottenTomatoesRating,
 } from '../../lib/assets';
-import { type AppLanguage, COPY, getGenreLineLocalized } from '../../lib/i18n';
+import { type AppLanguage, boxOfficeHelp, COPY, getGenreLineLocalized } from '../../lib/i18n';
 import {
   ImdbBadge,
   ImdbLogoIcon,
@@ -134,6 +135,7 @@ export function MovieChartRow({
       ? formatMoneyCompact(inflationUsd, lang)
       : null;
 
+  const help = boxOfficeHelp(lang);
   const multipleDisplay =
     typeof boBreakdown?.grossToBudgetMultiple === 'number' && boBreakdown.grossToBudgetMultiple > 0
       ? `${boBreakdown.grossToBudgetMultiple.toFixed(2)}x`
@@ -259,52 +261,52 @@ export function MovieChartRow({
             ) : chartCategory === 'box_office_top_100' ? (
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5">
                 {boxOfficeMode === 'domestic' && domesticDisplay ? (
-                  <span className="font-mono-num text-xs font-bold text-emerald-400">
+                  <InfoTip tip={help.domestic} className="font-mono-num text-xs font-bold text-emerald-400">
                     {lang === 'uz' ? 'AQSh ichki:' : 'US Domestic:'} {domesticDisplay}
-                  </span>
+                  </InfoTip>
                 ) : boxOfficeMode === 'inflation' && inflationDisplay ? (
-                  <span className="font-mono-num text-xs font-bold text-emerald-400">
+                  <InfoTip tip={help.inflation} className="font-mono-num text-xs font-bold text-emerald-400">
                     {lang === 'uz'
                       ? `AQSh (2025 inflyatsiya): ${inflationDisplay}`
                       : `US Adj. (2025): ${inflationDisplay}`}
-                  </span>
+                  </InfoTip>
                 ) : boxOfficeMode === 'budget' && budgetDisplay ? (
-                  <span className="font-mono-num text-xs font-bold text-emerald-400">
+                  <InfoTip tip={help.budget} className="font-mono-num text-xs font-bold text-emerald-400">
                     {lang === 'uz' ? 'Byudjet:' : 'Budget:'} {budgetDisplay}
-                  </span>
+                  </InfoTip>
                 ) : boxOfficeMode === 'opening' && openingDisplay ? (
-                  <span className="font-mono-num text-xs font-bold text-emerald-400">
+                  <InfoTip tip={help.opening} className="font-mono-num text-xs font-bold text-emerald-400">
                     {lang === 'uz' ? 'Ilk hafta:' : 'Opening:'} {openingDisplay}
-                  </span>
+                  </InfoTip>
                 ) : boxOfficeMode === 'multiple' && multipleDisplay ? (
-                  <span className="font-mono-num text-xs font-bold text-emerald-400">
+                  <InfoTip tip={help.multiple(multipleDisplay)} className="font-mono-num text-xs font-bold text-emerald-400">
                     {lang === 'uz' ? 'Nisbat:' : 'Multiple:'} {multipleDisplay}
-                  </span>
+                  </InfoTip>
                 ) : worldwideDisplay ? (
-                  <span className="font-mono-num text-xs font-bold text-emerald-400">
+                  <InfoTip tip={help.worldwide} className="font-mono-num text-xs font-bold text-emerald-400">
                     {lang === 'uz' ? 'Kassa:' : 'Box Office:'} {worldwideDisplay}
-                  </span>
+                  </InfoTip>
                 ) : null}
 
                 {boxOfficeMode !== 'worldwide' && worldwideDisplay && (
-                  <span className="font-mono-num text-xs text-[var(--text-secondary)]">
+                  <InfoTip tip={help.worldwide} className="font-mono-num text-xs text-[var(--text-secondary)]">
                     {lang === 'uz' ? 'Jahon:' : 'Worldwide:'} {worldwideDisplay}
-                  </span>
+                  </InfoTip>
                 )}
                 {boxOfficeMode === 'inflation' && domesticDisplay && (
-                  <span className="font-mono-num text-xs text-[var(--text-muted)]">
+                  <InfoTip tip={help.nominal} className="font-mono-num text-xs text-[var(--text-muted)]">
                     {lang === 'uz' ? 'Nominal AQSh:' : 'Nominal US:'} {domesticDisplay}
-                  </span>
+                  </InfoTip>
                 )}
                 {boxOfficeMode !== 'budget' && budgetDisplay && (
-                  <span className="font-mono-num text-xs font-semibold text-[var(--text-primary)]">
+                  <InfoTip tip={help.budget} className="font-mono-num text-xs font-semibold text-[var(--text-primary)]">
                     {lang === 'uz' ? 'Byudjet:' : 'Budget:'} {budgetDisplay}
-                  </span>
+                  </InfoTip>
                 )}
                 {boxOfficeMode !== 'multiple' && multipleDisplay && (
-                  <span className="font-mono-num text-xs text-[var(--accent)]">
+                  <InfoTip tip={help.multiple(multipleDisplay)} className="font-mono-num text-xs text-[var(--accent)]">
                     {multipleDisplay}
-                  </span>
+                  </InfoTip>
                 )}
                 <div className="flex w-full flex-wrap items-center gap-1.5">
                   {imdb?.value != null && <ImdbBadge source={imdb.providerId} score={imdb.value} voteCount={imdb.voteCount} lang={lang} />}

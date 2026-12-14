@@ -134,7 +134,12 @@ export function aggregateReviewRows(
   return Array.from(byId.values());
 }
 
-function parseScore(raw: string, kind: 'percent' | 'hundred'): number | null {
+function parseScore(raw: string, kind: 'percent' | 'hundred' | 'ten'): number | null {
+  if (kind === 'ten') {
+    const t = raw.match(/^(\d{1,2}(?:\.\d{1,2})?)(?:\s*\/\s*10)?$/);
+    const v = t ? Number(t[1]) : NaN;
+    return v >= 0 && v <= 10 ? v : null;
+  }
   const m = kind === 'percent' ? raw.match(/^(\d{1,3})\s*%$/) : raw.match(/^(\d{1,3})\s*\/\s*100$/);
   if (!m) return null;
   const n = Number(m[1]);
@@ -499,17 +504,24 @@ export async function getStudioChart(options: {
 
 type IndexEntry = [score: number, reviewCount: number, asOf: string | null];
 
-const INDEX_MIN_REVIEWS = { rt: 5, mc: 4 } as const;
-const reviewIndex: Record<'rt' | 'mc', Map<string, IndexEntry> | null> = { rt: null, mc: null };
-const reviewIndexLoading: Record<'rt' | 'mc', Promise<void> | null> = { rt: null, mc: null };
+type IndexKind = 'rt' | 'mc' | 'rtavg';
+const INDEX_MIN_REVIEWS = { rt: 5, mc: 4, rtavg: 5 } as const;
+const RT_AVERAGE_METHOD = 'Q108403540'; // Rotten Tomatoes average of rated (critic) reviews
+const reviewIndex: Record<IndexKind, Map<string, IndexEntry> | null> = { rt: null, mc: null, rtavg: null };
+const reviewIndexLoading: Record<IndexKind, Promise<void> | null> = { rt: null, mc: null, rtavg: null };
 
-async function loadReviewIndexRows(kind: 'rt' | 'mc'): Promise<Array<[string, ...IndexEntry]>> {
-  const reviewer = kind === 'rt' ? RT_REVIEWER : MC_REVIEWER;
-  const method = kind === 'rt' ? RT_TOMATOMETER_METHOD : MC_METASCORE_METHOD;
+async function loadReviewIndexRows(kind: IndexKind): Promise<Array<[string, ...IndexEntry]>> {
+  const reviewer = kind === 'mc' ? MC_REVIEWER : RT_REVIEWER;
+  const method = kind === 'rt' ? RT_TOMATOMETER_METHOD : kind === 'rtavg' ? RT_AVERAGE_METHOD : MC_METASCORE_METHOD;
+  // The critics' average rating rarely carries a review count, so it is not filtered on one.
+  const countClause =
+    kind === 'rtavg'
+      ? 'OPTIONAL { ?st pq:P7887 ?n }'
+      : `?st pq:P7887 ?n . FILTER(?n >= ${INDEX_MIN_REVIEWS[kind]})`;
   const query = `SELECT ?imdb ?score ?n ?date WHERE {
   ?item p:P444 ?st .
-  ?st ps:P444 ?score ; pq:P447 wd:${reviewer} ; pq:P459 wd:${method} ; pq:P7887 ?n .
-  FILTER(?n >= ${INDEX_MIN_REVIEWS[kind]})
+  ?st ps:P444 ?score ; pq:P447 wd:${reviewer} ; pq:P459 wd:${method} .
+  ${countClause}
   OPTIONAL { ?st pq:P585 ?date }
   ?item wdt:P345 ?imdb .
 }`;
@@ -518,8 +530,8 @@ async function loadReviewIndexRows(kind: 'rt' | 'mc'): Promise<Array<[string, ..
     bindings
       .map((b) => {
         const imdbId = b.imdb?.value ?? '';
-        const score = parseScore(b.score?.value ?? '', kind === 'rt' ? 'percent' : 'hundred');
-        const reviewCount = Number(b.n?.value);
+        const score = parseScore(b.score?.value ?? '', kind === 'rt' ? 'percent' : kind === 'rtavg' ? 'ten' : 'hundred');
+        const reviewCount = b.n?.value ? Number(b.n.value) : kind === 'rtavg' ? 0 : NaN;
         if (!/^tt\d{5,10}$/.test(imdbId) || score == null || !Number.isFinite(reviewCount)) return null;
         return {
           imdbId,
@@ -536,7 +548,7 @@ async function loadReviewIndexRows(kind: 'rt' | 'mc'): Promise<Array<[string, ..
   return rows.map((r) => [r.imdbId, r.score, r.reviewCount, r.asOf]);
 }
 
-function ensureReviewIndex(kind: 'rt' | 'mc'): Promise<void> {
+function ensureReviewIndex(kind: IndexKind): Promise<void> {
   if (reviewIndex[kind]) return Promise.resolve();
   if (!reviewIndexLoading[kind]) {
     reviewIndexLoading[kind] = cachedProviderLoad<Array<[string, ...IndexEntry]>>({
@@ -558,7 +570,9 @@ function ensureReviewIndex(kind: 'rt' | 'mc'): Promise<void> {
 }
 
 export function warmReviewIndex(): Promise<void> {
-  return ensureReviewIndex('rt').then(() => ensureReviewIndex('mc'));
+  return ensureReviewIndex('rt')
+    .then(() => ensureReviewIndex('mc'))
+    .then(() => ensureReviewIndex('rtavg'));
 }
 
 /** Tomatometer/Metascore ratings for an IMDb id from the loaded index (never blocks). */
@@ -566,11 +580,17 @@ export function lookupReviewScores(imdbId: string | null | undefined): Rating[] 
   if (!imdbId) return [];
   const out: Rating[] = [];
   const rt = reviewIndex.rt?.get(imdbId);
-  if (rt) out.push(tomatometerRating({ imdbId, title: null, year: null, kind: 'movie', score: rt[0], reviewCount: rt[1], asOf: rt[2] }));
+  if (rt) {
+    const r = tomatometerRating({ imdbId, title: null, year: null, kind: 'movie', score: rt[0], reviewCount: rt[1], asOf: rt[2] });
+    const avg = reviewIndex.rtavg?.get(imdbId);
+    if (avg) r.breakdown = { ...r.breakdown, averageScore: `${avg[0].toFixed(1)}/10` };
+    out.push(r);
+  }
   const mc = reviewIndex.mc?.get(imdbId);
   if (mc) out.push(metascoreRating({ imdbId, title: null, year: null, kind: 'movie', score: mc[0], reviewCount: mc[1], asOf: mc[2] }));
   if (!reviewIndex.rt) void ensureReviewIndex('rt');
   if (!reviewIndex.mc) void ensureReviewIndex('mc');
+  if (!reviewIndex.rtavg && reviewIndex.rt) void ensureReviewIndex('rtavg');
   return out;
 }
 
@@ -611,6 +631,7 @@ export function attachReviewScores<T>(payload: T): T {
 
 
 /** Which review indexes are loaded in this instance (for the warm-up route). */
-export function reviewIndexStatus(): { rt: number; mc: number } {
-  return { rt: reviewIndex.rt?.size ?? 0, mc: reviewIndex.mc?.size ?? 0 };
+export function reviewIndexStatus(): { rt: number; mc: number; rtavg: number } {
+  return { rt: reviewIndex.rt?.size ?? 0, mc: reviewIndex.mc?.size ?? 0, rtavg: reviewIndex.rtavg?.size ?? 0 };
 }
+

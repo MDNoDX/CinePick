@@ -522,9 +522,9 @@ export function DuelHubView({
                     )}
 
                     {awardsText && (
-                      <p className="flex items-center gap-1 truncate text-xs text-[var(--accent)]">
-                        <Award className="h-3 w-3 shrink-0" />
-                        <span className="truncate">{awardsText}</span>
+                      <p className="flex items-start gap-1 text-xs leading-snug text-[var(--accent)]">
+                        <Award className="mt-px h-3 w-3 shrink-0" />
+                        <span className="min-w-0 [overflow-wrap:anywhere]">{awardsText}</span>
                       </p>
                     )}
                   </div>

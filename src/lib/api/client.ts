@@ -416,6 +416,7 @@ export async function streamAssistantChatApi(
   const decoder = new TextDecoder();
   let buffer = '';
   let receivedDone = false;
+  let sawError = false;
 
   while (true) {
     const { done, value } = await reader.read();
@@ -452,6 +453,7 @@ export async function streamAssistantChatApi(
             title: evt.title,
           });
         } else if (evt.type === 'error') {
+          sawError = true;
           handlers.onError(evt.error || 'Assistant error');
         }
       } catch {
@@ -460,7 +462,8 @@ export async function streamAssistantChatApi(
     }
   }
 
-  if (!receivedDone) {
+  // A stream that ended with an error keeps its error bubble; no synthetic empty reply.
+  if (!receivedDone && !sawError) {
     handlers.onDone({
       reply: '',
       recommendedMovieIds: [],

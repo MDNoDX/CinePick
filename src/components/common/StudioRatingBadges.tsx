@@ -132,6 +132,7 @@ export function RottenTomatoesCriticsBadge({
   score,
   isCertified = false,
   reviewCount,
+  averageScore,
   lang = 'en',
   detailed = false,
   className = '',
@@ -139,15 +140,24 @@ export function RottenTomatoesCriticsBadge({
   score: number | null | undefined;
   isCertified?: boolean;
   reviewCount?: number | null;
+  averageScore?: string | null;
   lang?: Lang;
   detailed?: boolean;
   className?: string;
 }) {
   if (score == null || Number.isNaN(score)) return null;
   const fresh = score >= 60;
-  const title = `Rotten Tomatoes Tomatometer (${lang === 'uz' ? 'tanqidchilar' : 'critics'}): ${Math.round(score)}%${
-    reviewCount ? ` · ${reviewCount} ${lang === 'uz' ? 'taqriz' : 'reviews'}` : ''
-  }${isCertified ? ' · Certified Fresh' : ''}`;
+  const uz = lang === 'uz';
+  const title = [
+    `Rotten Tomatoes Tomatometer (${uz ? 'tanqidchilar' : 'critics'}): ${Math.round(score)}% — ${
+      uz ? 'ijobiy professional taqrizlar ulushi' : 'share of positive professional reviews'
+    } (${fresh ? (uz ? 'Fresh, 60%+' : 'Fresh, 60%+') : uz ? 'Rotten, 60% dan past' : 'Rotten, below 60%'})`,
+    reviewCount ? `${reviewCount.toLocaleString('en-US')} ${uz ? 'taqriz' : 'reviews'}` : null,
+    averageScore ? `${uz ? "Tanqidchilarning o'rtacha bahosi" : "Critics' average rating"}: ${averageScore}` : null,
+    isCertified ? 'Certified Fresh' : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
   return (
     <span className={`${chipBase} ${className}`} title={title} aria-label={title} role="img">
       {fresh ? <RtFreshTomatoIcon /> : <RtRottenSplatIcon />}
@@ -166,7 +176,7 @@ export function RottenTomatoesCriticsBadge({
 }
 
 /** Popcornmeter mark: popcorn bucket (upright when >= 60%, tipped otherwise). */
-function PopcornIcon({ upright }: { upright: boolean }) {
+export function PopcornIcon({ upright }: { upright: boolean }) {
   return (
     <svg viewBox="0 0 32 32" className="h-4 w-4 shrink-0" aria-hidden="true" focusable="false">
       <g transform={upright ? undefined : 'rotate(-28 16 18)'}>
@@ -191,7 +201,9 @@ export function PopcornmeterBadge({
   className?: string;
 }) {
   if (score == null || Number.isNaN(score)) return null;
-  const title = `Rotten Tomatoes Popcornmeter (${lang === 'uz' ? 'tomoshabinlar' : 'audience'}): ${Math.round(score)}%`;
+  const title = `Rotten Tomatoes Popcornmeter (${lang === 'uz' ? 'tomoshabinlar' : 'audience'}): ${Math.round(score)}% — ${
+    lang === 'uz' ? 'filmni ijobiy baholagan tomoshabinlar ulushi' : 'share of audience ratings that are positive'
+  }`;
   return (
     <span className={`${chipBase} ${className}`} title={title} aria-label={title} role="img">
       <PopcornIcon upright={score >= 60} />

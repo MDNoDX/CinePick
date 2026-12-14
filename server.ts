@@ -27,7 +27,7 @@ import {
   streamAssistantChat,
 } from './server/ai/gemini.ts';
 import { aiCache, movieCache } from './server/lib/cache.ts';
-import { sanitizeErrorMessage, UpstreamError } from './server/lib/http.ts';
+import { safeDecode, sanitizeErrorMessage, UpstreamError } from './server/lib/http.ts';
 import {
   discoverMovies,
   enrichMoviesBatch,
@@ -69,6 +69,37 @@ const __dirname = path.dirname(__filename);
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
+// Behind Vercel's proxy: req.ip must be the caller's address, not the proxy's.
+app.set('trust proxy', 1);
+process.on('unhandledRejection', (reason) => {
+  console.error('Unhandled rejection:', sanitizeErrorMessage(reason));
+});
+
+// Public, user-independent GET endpoints: let the CDN keep successful responses so
+// switching sections or reopening a title is served from the edge.
+const EDGE_CACHE_RULES: Array<[RegExp, string]> = [
+  [/^\/api\/movies\/(suggest|search)$/, 'public, s-maxage=600, stale-while-revalidate=86400'],
+  [/^\/api\/movies\/(discover|box-office|studio-chart)$/, 'public, s-maxage=1800, stale-while-revalidate=86400'],
+  [/^\/api\/movies\/(?!discover$|box-office$|studio-chart$|suggest$|search$)[^/]+$/, 'public, s-maxage=3600, stale-while-revalidate=86400'],
+];
+app.use((req, res, next) => {
+  if (req.method !== 'GET' || req.headers.authorization) return next();
+  const rule = EDGE_CACHE_RULES.find(([re]) => re.test(req.path));
+  if (!rule) return next();
+  const json = res.json.bind(res);
+  res.json = (body: unknown) => {
+    if (res.statusCode < 400 && !res.getHeader('Cache-Control')) {
+      const results = (body as { results?: Array<{ budgetAmount?: number | null }> } | null)?.results;
+      const empty = Array.isArray(results) && results.length === 0;
+      // A cold box-office answer may still lack budgets; keep it only briefly.
+      const partial =
+        req.path.endsWith('/box-office') && Array.isArray(results) && !results.some((m) => m?.budgetAmount);
+      res.setHeader('Cache-Control', empty || partial ? 'public, s-maxage=30' : rule[1]);
+    }
+    return json(body);
+  };
+  next();
+});
 
 app.use(express.json({ limit: '4mb' }));
 
@@ -100,8 +131,13 @@ app.use((req, res, next) => {
 
 // Per-IP limit for creating public shared rankings (6 per minute).
 const shareRateLimitMap = new Map<string, { count: number; resetAt: number }>();
+function pruneRateMap(map: Map<string, { resetAt: number }>, now: number) {
+  if (map.size < 5000) return;
+  for (const [k, v] of map) if (v.resetAt <= now) map.delete(k);
+}
 function checkShareRateLimit(ip: string): boolean {
   const now = Date.now();
+  pruneRateMap(shareRateLimitMap, now);
   const entry = shareRateLimitMap.get(ip);
   if (!entry || entry.resetAt <= now) {
     shareRateLimitMap.set(ip, { count: 1, resetAt: now + 60_000 });
@@ -116,6 +152,7 @@ function checkShareRateLimit(ip: string): boolean {
 const aiRateLimitMap = new Map<string, { count: number; resetAt: number }>();
 function checkAiRateLimit(ip: string): boolean {
   const now = Date.now();
+  pruneRateMap(aiRateLimitMap, now);
   const entry = aiRateLimitMap.get(ip);
   if (!entry || entry.resetAt <= now) {
     aiRateLimitMap.set(ip, { count: 1, resetAt: now + 60_000 });
@@ -414,7 +451,7 @@ app.get('/api/cron/warm', async (req, res) => {
     return res.status(401).json({ error: 'Unauthorized.' });
   }
   const started = Date.now();
-  const work = req.query.part === 'pools' ? warmStudioChartPools() : warmReviewIndex();
+  const work = (req.query.part === 'pools' ? warmStudioChartPools() : warmReviewIndex()).catch(() => undefined);
   await Promise.race([work, new Promise((r) => setTimeout(r, 55_000))]);
   return res.json({ ok: true, part: req.query.part === 'pools' ? 'pools' : 'index', ms: Date.now() - started, index: reviewIndexStatus() });
 });
@@ -436,9 +473,19 @@ app.get('/api/movies/studio-chart', async (req, res) => {
   const decade = (STUDIO_DECADES as string[]).includes(decadeRaw) ? (decadeRaw as StudioChartDecade) : 'all';
   const mediaType = (ALLOWED_MEDIA_TYPES.has(mtRaw) ? mtRaw : 'all') as DiscoverMediaType;
 
-  const data = await getStudioChart({ provider: providerRaw, section: sectionRaw, decade, mediaType, page, lang });
-  res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600');
-  return res.json(attachReviewScores(data));
+  try {
+    const data = await getStudioChart({ provider: providerRaw, section: sectionRaw, decade, mediaType, page, lang });
+    // Partial/empty answers (source still loading) must not stick at the edge.
+    res.setHeader(
+      'Cache-Control',
+      data.results.length > 0
+        ? 'public, max-age=300, s-maxage=1800, stale-while-revalidate=86400'
+        : 'public, max-age=30, s-maxage=30'
+    );
+    return res.json(attachReviewScores(data));
+  } catch (err) {
+    return res.status(502).json({ error: sanitizeErrorMessage(err) });
+  }
 });
 
 app.get('/api/movies/person/:personId', async (req, res) => {
@@ -455,7 +502,7 @@ app.get('/api/movies/person/:personId', async (req, res) => {
 });
 
 app.get('/api/movies/person-detail/:identifier', async (req, res) => {
-  const identifier = decodeURIComponent(req.params.identifier || '').trim();
+  const identifier = safeDecode(req.params.identifier || '').trim();
   const lang = req.query.lang === 'uz' ? 'uz' : 'en';
   if (!identifier) {
     return res.status(400).json({ error: 'Invalid person identifier.' });
@@ -469,7 +516,7 @@ app.get('/api/movies/person-detail/:identifier', async (req, res) => {
 });
 
 app.get('/api/movies/:id', async (req, res) => {
-  const movieId = decodeURIComponent(req.params.id || '');
+  const movieId = safeDecode(req.params.id || '');
   const lang = req.query.lang === 'uz' ? 'uz' : 'en';
   const hintTitle = typeof req.query.title === 'string' ? req.query.title.trim().slice(0, 120) : undefined;
   const hintYearRaw = typeof req.query.year === 'string' ? Number(req.query.year) : NaN;
@@ -1000,7 +1047,7 @@ app.delete('/api/me/lists/:listId', requireAuth, async (req: AuthRequest, res) =
 app.delete('/api/me/lists/:listId/items/:movieId', requireAuth, async (req: AuthRequest, res) => {
   try {
     const user = await ensureUserRecord(req.user!);
-    await removeItemFromListOnly(user.id, String(req.params.listId), decodeURIComponent(String(req.params.movieId)));
+    await removeItemFromListOnly(user.id, String(req.params.listId), safeDecode(String(req.params.movieId)));
     return res.json({ ok: true });
   } catch (err) {
     return res.status(500).json({ error: sanitizeErrorMessage(err) });
@@ -1077,6 +1124,12 @@ app.post('/api/me/backup/import', requireAuth, async (req: AuthRequest, res) => 
     const user = await ensureUserRecord(req.user!);
     const mode = req.body?.mode === 'replace' ? 'replace' : 'merge';
     const state = req.body?.state || req.body || {};
+    // Replace wipes the account first: only allow it with a real backup payload.
+    const hasData =
+      state && typeof state === 'object' && ['lists', 'watchedMovies', 'selection', 'duelHistory'].some((k) => Array.isArray((state as Record<string, unknown>)[k]));
+    if (mode === 'replace' && (!req.body?.state || !hasData)) {
+      return res.status(400).json({ error: 'A full backup is required to replace your data.' });
+    }
     const updated = await importUserSnapshot(user.id, state, mode);
     return res.json(updated);
   } catch (err) {

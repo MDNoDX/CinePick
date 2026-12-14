@@ -103,11 +103,7 @@ function syncActiveSelection(lists: MovieList[], activeListId: string): Selectio
 
 function applyThemeToDocument(theme: ThemeMode) {
   if (typeof document === 'undefined') return;
-  const prefersDark =
-    typeof window !== 'undefined' &&
-    window.matchMedia &&
-    window.matchMedia('(prefers-color-scheme: dark)').matches;
-  const isDark = theme === 'dark' || (theme === 'system' && prefersDark);
+  const isDark = theme !== 'light';
   const root = document.documentElement;
   root.classList.toggle('dark', isDark);
   root.classList.toggle('light', !isDark);
@@ -243,14 +239,16 @@ export function useCinePickStore() {
     };
   }, [refreshHealth]);
 
-  // Apply theme dynamically & listen to system theme changes if theme === 'system'
+  // Apply theme; a cross-fade via the View Transitions API where the browser supports it.
   useEffect(() => {
-    applyThemeToDocument(state.theme);
-    if (state.theme !== 'system' || typeof window === 'undefined' || !window.matchMedia) return;
-    const mq = window.matchMedia('(prefers-color-scheme: dark)');
-    const onChange = () => applyThemeToDocument('system');
-    mq.addEventListener?.('change', onChange);
-    return () => mq.removeEventListener?.('change', onChange);
+    const doc = typeof document !== 'undefined' ? (document as Document & { startViewTransition?: (cb: () => void) => unknown }) : null;
+    const reduce = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const isChange = doc?.documentElement.classList.contains(state.theme === 'light' ? 'dark' : 'light');
+    if (doc?.startViewTransition && isChange && !reduce) {
+      doc.startViewTransition(() => applyThemeToDocument(state.theme));
+    } else {
+      applyThemeToDocument(state.theme);
+    }
   }, [state.theme]);
 
   // Save local state debounced
@@ -1991,11 +1989,25 @@ export function useCinePickStore() {
       const cur = stateRef.current;
       if (cur.language === targetLang) return;
 
+      // Switch the interface at once; localized content follows in the background.
+      setState((prev) => {
+        const onlyWelcome = prev.aiChatHistory.length === 1 && prev.aiChatHistory[0]?.id === 'welcome';
+        return {
+          ...prev,
+          language: targetLang,
+          aiChatHistory: onlyWelcome ? [getWelcomeAiMessage(targetLang)] : prev.aiChatHistory,
+        };
+      });
+      if (typeof document !== 'undefined') {
+        document.documentElement.lang = targetLang;
+      }
+      syncSettingsToCloud({ language: targetLang });
+
       setLanguageSwitching(true);
       try {
         const detailPromise =
           detailMovieId && !detailMovieId.startsWith('custom:')
-            ? queryClient.fetchQuery({
+            ? queryClient.prefetchQuery({
                 queryKey: queryKeys.movieDetail(detailMovieId, targetLang),
                 queryFn: () => {
                   const known = getKnownMovie(detailMovieId);
@@ -2005,36 +2017,18 @@ export function useCinePickStore() {
                   });
                 },
               })
-            : Promise.resolve(null);
-
+            : Promise.resolve();
         const [localizedRecs] = await Promise.all([
           refreshHomeRecommendations(false, targetLang, { commit: false }),
           detailPromise,
         ]);
-
-        // Atomic commit: update language, welcome copy, and localized home recommendations together
-        setState((prev) => {
-          const onlyWelcome = prev.aiChatHistory.length === 1 && prev.aiChatHistory[0]?.id === 'welcome';
-          return {
-            ...prev,
-            language: targetLang,
-            aiChatHistory: onlyWelcome ? [getWelcomeAiMessage(targetLang)] : prev.aiChatHistory,
-          };
-        });
-        if (localizedRecs && localizedRecs.length > 0) {
+        // Ignore a late answer if the user switched back meanwhile.
+        if (stateRef.current.language === targetLang && localizedRecs && localizedRecs.length > 0) {
           setHomeRecommendations(localizedRecs);
           setHomeHasMore(localizedRecs.length >= 6);
         }
-        if (typeof document !== 'undefined') {
-          document.documentElement.lang = targetLang;
-        }
-        syncSettingsToCloud({ language: targetLang });
-        pushToast(
-          targetLang === 'uz' ? "Til O'zbekchaga o'zgartirildi" : 'Language switched to English',
-          'info'
-        );
       } catch {
-        pushToast(COPY[cur.language].langToggle.switchFailed, 'warning');
+        pushToast(COPY[targetLang].langToggle.switchFailed, 'warning');
       } finally {
         setLanguageSwitching(false);
       }

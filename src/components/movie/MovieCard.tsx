@@ -153,6 +153,7 @@ export function MovieCard({
 
   const primaryRating = getPrimaryRating(movie);
   const rtRating = getRottenTomatoesRating(movie);
+  const rtAudienceRating = movie.ratings.find((r) => r.providerId === 'rotten_tomatoes_audience' && r.isAvailable);
   const rtAudience = getRottenTomatoesAudienceRating(movie);
   const metascoreRating = getMetacriticRating(movie);
   const metascoreUser = getMetacriticUserRating(movie);
@@ -370,9 +371,11 @@ export function MovieCard({
                 <RottenTomatoesCriticsBadge
                   score={rtRating.value}
                   isCertified={Boolean(rtRating.breakdown?.certified)}
+                  averageScore={rtRating.breakdown?.averageScore}
                   lang={lang}
                 />
               )}
+              {rtAudienceRating?.value != null && <PopcornmeterBadge score={rtAudienceRating.value} lang={lang} />}
               {metascoreRating?.value != null && <MetascoreBadge score={metascoreRating.value} lang={lang} />}
 
               {onRateDecimal ? (
@@ -481,9 +484,9 @@ export function MovieCard({
                 )}
 
                 {!reasonLine && movie.awards && (
-                  <p className="flex items-center gap-1 truncate text-xs text-[var(--accent)]">
-                    <Award className="h-3 w-3 shrink-0" />
-                    <span className="truncate">{translateAwardSummary(movie.awards, lang)}</span>
+                  <p className="flex items-start gap-1 text-xs leading-snug text-[var(--accent)]">
+                    <Award className="mt-px h-3 w-3 shrink-0" />
+                    <span className="min-w-0 [overflow-wrap:anywhere]">{translateAwardSummary(movie.awards, lang)}</span>
                   </p>
                 )}
 
