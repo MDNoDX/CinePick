@@ -26,6 +26,7 @@ import {
 } from '../../lib/i18n';
 import type { MovieList, MovieSummary, MovieUserState, WatchStatus } from '../../types/movie';
 import { ImdbRatingModal } from '../common/ImdbRatingModal';
+import { StudioRatingStrip } from '../common/StudioRatingBadges';
 import { MovieArtwork } from '../movie/MovieArtwork';
 
 interface FinalSelectionViewProps {
@@ -257,10 +258,7 @@ export function FinalSelectionView({
               </div>
 
               {winnerScoreParts.length > 0 && (
-                <div className="font-mono-num flex flex-wrap items-center gap-2 text-xs font-semibold text-[var(--accent)]">
-                  <Star className="h-3.5 w-3.5 fill-[var(--accent)] text-[var(--accent)]" />
-                  <span>{winnerScoreParts.join(' · ')}</span>
-                </div>
+                <StudioRatingStrip movie={winnerMovie} userRating={winnerUserRating} lang={lang} showAll />
               )}
 
               <p className="text-xs text-[var(--text-secondary)]">
@@ -413,10 +411,7 @@ export function FinalSelectionView({
                           .join(' · ')}
                       </p>
                       {scoreParts.length > 0 && (
-                        <p className="font-mono-num flex flex-wrap items-center gap-1.5 text-xs font-medium text-[var(--accent)]">
-                          <Star className="h-3 w-3 fill-[var(--accent)] text-[var(--accent)]" />
-                          <span>{scoreParts.join(' · ')}</span>
-                        </p>
+                        <StudioRatingStrip movie={m} userRating={myRating} lang={lang} className="pt-0.5" />
                       )}
                     </div>
                   </div>

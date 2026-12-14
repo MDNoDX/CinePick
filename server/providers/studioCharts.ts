@@ -489,3 +489,122 @@ export async function getStudioChart(options: {
     );
   }
 }
+
+// ---------------------------------------------------------------------------
+// Review score index: Tomatometer and Metascore for any title, keyed by IMDb id.
+// A light Wikidata query (no titles) kept in memory, so every card, row and duel
+// can show RT and Metascore without an OMDb key. Lookups never block a request.
+// ---------------------------------------------------------------------------
+
+type IndexEntry = [score: number, reviewCount: number, asOf: string | null];
+
+const INDEX_MIN_REVIEWS = { rt: 5, mc: 4 } as const;
+const reviewIndex: Record<'rt' | 'mc', Map<string, IndexEntry> | null> = { rt: null, mc: null };
+const reviewIndexLoading: Record<'rt' | 'mc', Promise<void> | null> = { rt: null, mc: null };
+
+async function loadReviewIndexRows(kind: 'rt' | 'mc'): Promise<Array<[string, ...IndexEntry]>> {
+  const reviewer = kind === 'rt' ? RT_REVIEWER : MC_REVIEWER;
+  const method = kind === 'rt' ? RT_TOMATOMETER_METHOD : MC_METASCORE_METHOD;
+  const query = `SELECT ?imdb ?score ?n ?date WHERE {
+  ?item p:P444 ?st .
+  ?st ps:P444 ?score ; pq:P447 wd:${reviewer} ; pq:P459 wd:${method} ; pq:P7887 ?n .
+  FILTER(?n >= ${INDEX_MIN_REVIEWS[kind]})
+  OPTIONAL { ?st pq:P585 ?date }
+  ?item wdt:P345 ?imdb .
+}`;
+  const bindings = await runSparql(query, 90_000);
+  const rows = aggregateReviewRows(
+    bindings
+      .map((b) => {
+        const imdbId = b.imdb?.value ?? '';
+        const score = parseScore(b.score?.value ?? '', kind === 'rt' ? 'percent' : 'hundred');
+        const reviewCount = Number(b.n?.value);
+        if (!/^tt\d{5,10}$/.test(imdbId) || score == null || !Number.isFinite(reviewCount)) return null;
+        return {
+          imdbId,
+          score,
+          reviewCount: Math.round(reviewCount),
+          asOf: b.date?.value ? b.date.value.slice(0, 10) : null,
+          title: null,
+          year: null,
+          kind: 'movie' as PoolTitle['kind'],
+        };
+      })
+      .filter((r): r is NonNullable<typeof r> => r !== null)
+  );
+  return rows.map((r) => [r.imdbId, r.score, r.reviewCount, r.asOf]);
+}
+
+function ensureReviewIndex(kind: 'rt' | 'mc'): Promise<void> {
+  if (reviewIndex[kind]) return Promise.resolve();
+  if (!reviewIndexLoading[kind]) {
+    reviewIndexLoading[kind] = cachedProviderLoad<Array<[string, ...IndexEntry]>>({
+      provider: 'wikidata',
+      entityId: `review-index:${kind}:v1`,
+      dataType: 'chart',
+      isValid: (rows) => Array.isArray(rows) && rows.length > 1000,
+      loader: () => loadReviewIndexRows(kind),
+    })
+      .then((rows) => {
+        reviewIndex[kind] = new Map(rows.map(([id, ...entry]) => [id, entry as IndexEntry]));
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        reviewIndexLoading[kind] = null;
+      });
+  }
+  return reviewIndexLoading[kind]!;
+}
+
+export function warmReviewIndex(): Promise<void> {
+  return ensureReviewIndex('rt').then(() => ensureReviewIndex('mc'));
+}
+
+/** Tomatometer/Metascore ratings for an IMDb id from the loaded index (never blocks). */
+export function lookupReviewScores(imdbId: string | null | undefined): Rating[] {
+  if (!imdbId) return [];
+  const out: Rating[] = [];
+  const rt = reviewIndex.rt?.get(imdbId);
+  if (rt) out.push(tomatometerRating({ imdbId, title: null, year: null, kind: 'movie', score: rt[0], reviewCount: rt[1], asOf: rt[2] }));
+  const mc = reviewIndex.mc?.get(imdbId);
+  if (mc) out.push(metascoreRating({ imdbId, title: null, year: null, kind: 'movie', score: mc[0], reviewCount: mc[1], asOf: mc[2] }));
+  if (!reviewIndex.rt) void ensureReviewIndex('rt');
+  if (!reviewIndex.mc) void ensureReviewIndex('mc');
+  return out;
+}
+
+
+/** Adds index RT/Metascore to a ratings list when that provider is missing or unavailable. */
+export function withReviewScores(imdbId: string | null | undefined, ratings: Rating[]): Rating[] {
+  const extra = lookupReviewScores(imdbId);
+  if (extra.length === 0) return ratings;
+  const has = (id: string) => ratings.some((r) => r.providerId === id && r.isAvailable && r.value != null);
+  const add = extra.filter((r) => !has(r.providerId));
+  if (add.length === 0) return ratings;
+  const ids = new Set(add.map((r) => r.providerId));
+  return [...ratings.filter((r) => !ids.has(r.providerId)), ...add];
+}
+
+/**
+ * Walks an API payload and fills RT/Metascore on every movie-like object
+ * ({ imdbId, ratings[] }). Depth-limited; mutates in place and returns the payload.
+ */
+export function attachReviewScores<T>(payload: T): T {
+  const visit = (node: unknown, depth: number) => {
+    if (!node || typeof node !== 'object' || depth > 5) return;
+    if (Array.isArray(node)) {
+      for (const n of node) visit(n, depth + 1);
+      return;
+    }
+    const obj = node as Record<string, unknown>;
+    if (typeof obj.imdbId === 'string' && Array.isArray(obj.ratings)) {
+      obj.ratings = withReviewScores(obj.imdbId, obj.ratings as Rating[]);
+    }
+    for (const key of ['results', 'movies', 'movie', 'recommendations', 'items', 'match']) {
+      if (key in obj) visit(obj[key], depth + 1);
+    }
+  };
+  visit(payload, 0);
+  return payload;
+}
+

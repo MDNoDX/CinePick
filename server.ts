@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import { getStudioChart, warmStudioChartPools } from './server/providers/studioCharts.ts';
+import { attachReviewScores, getStudioChart, warmReviewIndex, warmStudioChartPools } from './server/providers/studioCharts.ts';
 import { isStudioSectionForProvider, STUDIO_DECADES } from './src/lib/studioCharts.ts';
 import express from 'express';
 import { randomBytes } from 'node:crypto';
@@ -250,7 +250,7 @@ app.get('/api/movies/suggest', async (req, res) => {
 
   try {
     const data = await suggestMoviesFast(q, mediaType);
-    return res.json(data);
+    return res.json(attachReviewScores(data));
   } catch (err) {
     const status = err instanceof UpstreamError ? err.status : 502;
     return res.status(status).json({ error: sanitizeErrorMessage(err) });
@@ -273,7 +273,7 @@ app.get('/api/movies/search', async (req, res) => {
 
   try {
     const data = await searchMovies(q, page, lang, mediaType);
-    return res.json(data);
+    return res.json(attachReviewScores(data));
   } catch (err) {
     const status = err instanceof UpstreamError ? err.status : 502;
     return res.status(status).json({ error: sanitizeErrorMessage(err) });
@@ -359,7 +359,7 @@ app.get('/api/movies/discover', async (req, res) => {
 
   try {
     const data = await discoverMovies(filters, lang, { fast });
-    return res.json(data);
+    return res.json(attachReviewScores(data));
   } catch (err) {
     const status = err instanceof UpstreamError ? err.status : 502;
     return res.status(status).json({ error: sanitizeErrorMessage(err) });
@@ -383,7 +383,7 @@ app.get('/api/movies/box-office', async (req, res) => {
 
   try {
     const data = await getBoxOfficeResearch({ mode, decade, mediaType, page, fast, lang });
-    return res.json(data);
+    return res.json(attachReviewScores(data));
   } catch (err) {
     const status = err instanceof UpstreamError ? err.status : 502;
     return res.status(status).json({ error: sanitizeErrorMessage(err) });
@@ -409,7 +409,7 @@ app.get('/api/movies/studio-chart', async (req, res) => {
 
   const data = await getStudioChart({ provider: providerRaw, section: sectionRaw, decade, mediaType, page, lang });
   res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600');
-  return res.json(data);
+  return res.json(attachReviewScores(data));
 });
 
 app.get('/api/movies/person/:personId', async (req, res) => {
@@ -419,7 +419,7 @@ app.get('/api/movies/person/:personId', async (req, res) => {
   }
   try {
     const movies = await getPersonFilmography(personId);
-    return res.json({ movies });
+    return res.json(attachReviewScores({ movies }));
   } catch (err) {
     return res.status(502).json({ error: sanitizeErrorMessage(err) });
   }
@@ -458,7 +458,7 @@ app.get('/api/movies/:id', async (req, res) => {
       },
       lang
     );
-    return res.json({ movie });
+    return res.json(attachReviewScores({ movie }));
   } catch (err) {
     const status = err instanceof UpstreamError ? err.status : 404;
     return res.status(status).json({ error: sanitizeErrorMessage(err) });
@@ -492,9 +492,9 @@ app.post('/api/movies/enrich', async (req, res) => {
         },
         parsed.data.lang
       );
-      return res.json({ match: full, provider: full.sourceProvider });
+      return res.json(attachReviewScores({ match: full, provider: full.sourceProvider }));
     } catch {
-      return res.json({ match: first, provider: data.provider });
+      return res.json(attachReviewScores({ match: first, provider: data.provider }));
     }
   } catch (err) {
     return res.status(502).json({ error: sanitizeErrorMessage(err) });
@@ -605,7 +605,7 @@ app.post('/api/home/recommendations', optionalAuth, async (req: AuthRequest, res
       strictExcludeShown: parsed.data.strictExcludeShown,
       lang: parsed.data.lang,
     });
-    return res.json({ recommendations: items });
+    return res.json(attachReviewScores({ recommendations: items }));
   } catch (err) {
     return res.status(502).json({ error: sanitizeErrorMessage(err) });
   }
@@ -1072,6 +1072,7 @@ async function startServer() {
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`CinePick server running on http://0.0.0.0:${PORT}`);
     // Studio chart pools are large; build them once in the background after startup.
+    setTimeout(() => void warmReviewIndex(), 1_500).unref();
     setTimeout(() => warmStudioChartPools(), 20_000).unref();
   });
 }

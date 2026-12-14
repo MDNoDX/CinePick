@@ -43,6 +43,7 @@ import {
   undoDuelPick,
 } from '../../lib/duelRanking';
 import type { MovieSummary, SelectionItem } from '../../types/movie';
+import { StudioRatingStrip } from '../common/StudioRatingBadges';
 import { MovieArtwork } from '../movie/MovieArtwork';
 
 interface SwipeDeckViewProps {
@@ -518,9 +519,7 @@ export function SwipeDeckView({
             </div>
 
             {scoreParts.length > 0 && (
-              <p className="font-mono-num flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-semibold text-[var(--text-secondary)]">
-                <span>{scoreParts.join(' · ')}</span>
-              </p>
+              <StudioRatingStrip movie={movie} userRating={myRating} lang={lang} />
             )}
 
             {meta && <p className="hidden text-xs leading-relaxed text-[var(--text-secondary)] sm:block">{meta}</p>}

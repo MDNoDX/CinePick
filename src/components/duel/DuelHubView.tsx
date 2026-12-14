@@ -38,6 +38,7 @@ import {
   translateAwardSummary,
 } from '../../lib/i18n';
 import type { DuelHistoryRecord, MovieList, MovieSummary, MovieUserState, SelectionItem, WatchStatus } from '../../types/movie';
+import { StudioRatingStrip } from '../common/StudioRatingBadges';
 import { MovieArtwork } from '../movie/MovieArtwork';
 
 interface DuelHubViewProps {
@@ -517,10 +518,7 @@ export function DuelHubView({
                     <p className="truncate text-xs text-[var(--text-secondary)]">{meta}</p>
 
                     {scoreParts.length > 0 && (
-                      <p className="font-mono-num flex flex-wrap items-center gap-1.5 text-xs font-medium text-[var(--accent)]">
-                        <Star className="h-3 w-3 fill-[var(--accent)] text-[var(--accent)]" />
-                        <span>{scoreParts.join(' · ')}</span>
-                      </p>
+                      <StudioRatingStrip movie={m} userRating={myRating} lang={lang} className="pt-0.5" />
                     )}
 
                     {awardsText && (

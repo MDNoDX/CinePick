@@ -1,6 +1,7 @@
 import { BookmarkPlus, Check, Eye, Info, Loader2, Star, Trophy, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { formatRuntimeEn, getPrimaryRating } from '../../lib/assets';
+import { StudioRatingStrip } from '../common/StudioRatingBadges';
 import { type AppLanguage, COPY, getGenreLineLocalized } from '../../lib/i18n';
 import type { SharedRankingSnapshot } from '../../types/movie';
 import { MovieArtwork } from '../movie/MovieArtwork';
@@ -176,11 +177,7 @@ export function SharedRankingModal({
                         .join(' · ')}
                     </p>
                     <div className="font-mono-num flex flex-wrap items-center gap-3 text-xs">
-                      {getPrimaryRating(winnerMovie)?.value != null && (
-                        <span className="font-semibold text-[var(--text-primary)]">
-                          IMDb {getPrimaryRating(winnerMovie)!.value!.toFixed(1)}
-                        </span>
-                      )}
+                      <StudioRatingStrip movie={winnerMovie} lang={lang} />
                       {typeof snapshot.ratingsMap[winnerMovie.id] === 'number' && (
                         <span className="inline-flex items-center gap-1 font-semibold text-[var(--accent)]">
                           <Star className="h-3.5 w-3.5 fill-[var(--accent)] text-[var(--accent)]" />
@@ -235,12 +232,7 @@ export function SharedRankingModal({
                           </button>
                           <div className="font-mono-num flex flex-wrap items-center gap-2 text-xs text-[var(--text-muted)]">
                             {movie.releaseYear && <span>{movie.releaseYear}</span>}
-                            {imdbScore != null && (
-                              <>
-                                <span aria-hidden="true">·</span>
-                                <span>IMDb {imdbScore.toFixed(1)}</span>
-                              </>
-                            )}
+                            {imdbScore != null && <StudioRatingStrip movie={movie} lang={lang} />}
                             {typeof sharedScore === 'number' && (
                               <>
                                 <span aria-hidden="true">·</span>

@@ -297,7 +297,7 @@ export function MovieChartRow({
                   </span>
                 )}
                 {boxOfficeMode !== 'budget' && budgetDisplay && (
-                  <span className="font-mono-num text-xs text-[var(--text-muted)]">
+                  <span className="font-mono-num text-xs font-semibold text-[var(--text-primary)]">
                     {lang === 'uz' ? 'Byudjet:' : 'Budget:'} {budgetDisplay}
                   </span>
                 )}
@@ -306,10 +306,13 @@ export function MovieChartRow({
                     {multipleDisplay}
                   </span>
                 )}
-                {imdb?.value != null && <ImdbBadge source={imdb.providerId} score={imdb.value} voteCount={imdb.voteCount} lang={lang} />}
-                {rtCritics?.value != null && (
-                  <RottenTomatoesCriticsBadge score={rtCritics.value} isCertified={Boolean(rtCritics.breakdown?.certified)} />
-                )}
+                <div className="flex w-full flex-wrap items-center gap-1.5">
+                  {imdb?.value != null && <ImdbBadge source={imdb.providerId} score={imdb.value} voteCount={imdb.voteCount} lang={lang} />}
+                  {rtCritics?.value != null && (
+                    <RottenTomatoesCriticsBadge score={rtCritics.value} isCertified={Boolean(rtCritics.breakdown?.certified)} lang={lang} />
+                  )}
+                  {metascore?.value != null && <MetascoreBadge score={metascore.value} lang={lang} />}
+                </div>
               </div>
             ) : (
               /* IMDb / Top Rated: Show all authentic badges */
@@ -320,10 +323,18 @@ export function MovieChartRow({
                     score={rtCritics.value}
                     isCertified={Boolean(rtCritics.breakdown?.certified)}
                     reviewCount={rtCritics.breakdown?.reviewCount}
+                    lang={lang}
                   />
                 )}
-                {rtAudience?.value != null && <PopcornmeterBadge score={rtAudience.value} />}
-                {metascore?.value != null && <MetascoreBadge score={metascore.value} userScore={metaUser?.value} />}
+                {rtAudience?.value != null && <PopcornmeterBadge score={rtAudience.value} lang={lang} />}
+                {metascore?.value != null && (
+                  <MetascoreBadge
+                    score={metascore.value}
+                    userScore={metaUser?.value}
+                    reviewCount={metascore.breakdown?.reviewCount}
+                    lang={lang}
+                  />
+                )}
               </div>
             )}
           </div>
@@ -334,18 +345,24 @@ export function MovieChartRow({
           <button
             type="button"
             onClick={() => setRatingModalOpen(true)}
-            className={`font-mono-num inline-flex min-h-[44px] sm:min-h-[34px] items-center gap-1.5 rounded-lg border px-3 py-1 text-xs font-semibold transition-colors ${
+            aria-label={
+              typeof effectiveRating === 'number'
+                ? `${movie.title} — ${effectiveRating.toFixed(1)} / 10`
+                : `${movie.title} — ${t.common.rateCta}`
+            }
+            title={t.common.rateCta}
+            className={`font-mono-num inline-flex min-h-[44px] min-w-[44px] justify-center sm:min-h-[34px] sm:min-w-[34px] items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors ${
               typeof effectiveRating === 'number'
                 ? 'border-[var(--accent)]/50 bg-[var(--accent-soft)] text-[var(--accent)]'
                 : 'border-[var(--border-subtle)] bg-[var(--bg-inset)] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--text-primary)]'
             }`}
           >
             <Star
-              className={`h-3.5 w-3.5 ${
-                typeof effectiveRating === 'number' ? 'fill-[var(--accent)] text-[var(--accent)]' : ''
+              className={`h-4 w-4 ${
+                typeof effectiveRating === 'number' ? 'fill-[var(--accent)] text-[var(--accent)]' : 'text-[var(--accent)]'
               }`}
             />
-            <span>{typeof effectiveRating === 'number' ? `${effectiveRating.toFixed(1)}/10` : t.common.rateCta}</span>
+            {typeof effectiveRating === 'number' && <span>{effectiveRating.toFixed(1)}/10</span>}
           </button>
 
           <button

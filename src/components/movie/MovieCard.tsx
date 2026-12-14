@@ -363,6 +363,18 @@ export function MovieCard({
             )}
 
             <div className="flex flex-wrap items-center gap-1.5">
+              {primaryRating?.value != null && (
+                <ImdbBadge source={primaryRating.providerId} score={primaryRating.value} voteCount={voteCompact ? primaryRating.voteCount : null} lang={lang} />
+              )}
+              {rtRating?.value != null && (
+                <RottenTomatoesCriticsBadge
+                  score={rtRating.value}
+                  isCertified={Boolean(rtRating.breakdown?.certified)}
+                  lang={lang}
+                />
+              )}
+              {metascoreRating?.value != null && <MetascoreBadge score={metascoreRating.value} lang={lang} />}
+
               {onRateDecimal ? (
                 <button
                   type="button"
@@ -377,27 +389,17 @@ export function MovieCard({
                   {hasPersonalScore ? (
                     <PersonalRatingBadge value={effectiveRating} lang={lang} />
                   ) : (
-                    <span className="inline-flex h-[25px] items-center gap-1 rounded-md px-1.5 text-xs font-medium text-[var(--text-muted)] ring-1 ring-inset ring-[var(--border-subtle)] hover:text-[var(--accent)]">
-                      <Star className="h-3.5 w-3.5" />
-                      {t.common.rateCta}
+                    <span
+                      className="inline-flex h-[26px] w-[26px] items-center justify-center rounded-md text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]"
+                      title={t.common.rateCta}
+                    >
+                      <Star className="h-[18px] w-[18px]" strokeWidth={1.8} />
                     </span>
                   )}
                 </button>
               ) : (
                 <PersonalRatingBadge value={hasPersonalScore ? effectiveRating : null} lang={lang} />
               )}
-              {primaryRating?.value != null && (
-                <ImdbBadge source={primaryRating.providerId} score={primaryRating.value} voteCount={voteCompact ? primaryRating.voteCount : null} lang={lang} />
-              )}
-              {rtRating?.value != null && (
-                <RottenTomatoesCriticsBadge
-                  score={rtRating.value}
-                  isCertified={Boolean(rtRating.breakdown?.certified)}
-                  lang={lang}
-                />
-              )}
-              {metascoreRating?.value != null && <MetascoreBadge score={metascoreRating.value} lang={lang} />}
-
               {matchScoreBadge !== null && (
                 <span
                   className="ml-auto text-xs font-medium text-[var(--text-muted)]"

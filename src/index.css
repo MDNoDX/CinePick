@@ -41,9 +41,9 @@
     --text-secondary: #4a453e;
     --text-muted: #766e62;
 
-    --accent: #c27616;
-    --accent-hover: #a66310;
-    --accent-soft: rgba(194, 118, 22, 0.14);
+    --accent: #a85b0b;
+    --accent-hover: #8f4d08;
+    --accent-soft: rgba(184, 101, 15, 0.13);
     --accent-ink: #ffffff;
 
     --success: #15803d;
@@ -54,9 +54,9 @@
     --rating-low: #c2410c;
 
     /* Brand gradient: amber -> coral -> rose */
-    --grad-brand: linear-gradient(120deg, #d98a1c 0%, #e0683f 55%, #c94f6d 100%);
+    --grad-brand: linear-gradient(120deg, #be6a0e 0%, #cb4f2c 55%, #b23a5e 100%);
     --grad-brand-soft: linear-gradient(120deg, rgba(217, 138, 28, 0.16), rgba(224, 104, 63, 0.12) 55%, rgba(201, 79, 109, 0.12));
-    --grad-text: linear-gradient(100deg, #b4640e 0%, #d0532f 60%, #b43d61 100%);
+    --grad-text: linear-gradient(100deg, #a85b0b 0%, #c4482a 60%, #a8355a 100%);
     --glow-accent: 0 10px 30px -12px rgba(217, 120, 30, 0.55);
 
     --ambient-glow:
@@ -100,9 +100,9 @@
     --rating-mid: #facc15;
     --rating-low: #fb7c4a;
 
-    --grad-brand: linear-gradient(120deg, #f0a443 0%, #ec7a4c 52%, #d8607e 100%);
+    --grad-brand: linear-gradient(120deg, #ffb547 0%, #f2703f 55%, #d9416b 100%);
     --grad-brand-soft: linear-gradient(120deg, rgba(240, 164, 67, 0.20), rgba(236, 122, 76, 0.14) 52%, rgba(216, 96, 126, 0.14));
-    --grad-text: linear-gradient(100deg, #f6b960 0%, #f0875a 55%, #e2708f 100%);
+    --grad-text: linear-gradient(100deg, #ffc266 0%, #f5845a 55%, #e8668a 100%);
     --glow-accent: 0 12px 34px -12px rgba(236, 140, 60, 0.6);
 
     --ambient-glow:

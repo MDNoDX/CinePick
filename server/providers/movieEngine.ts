@@ -71,6 +71,7 @@ import {
 import { fetchOmdbSupplemental, getOmdbHealth } from './omdb.ts';
 import { allowUnofficialSources } from '../lib/sourcePolicy.ts';
 import { fetchRottenTomatoesRatings, getRottenTomatoesHealth } from './rottenTomatoes.ts';
+import { lookupReviewScores } from './studioCharts.ts';
 import {
   discoverTmdbByTraits,
   discoverTmdbMovies,
@@ -1489,6 +1490,15 @@ export async function enrichMoviesBatch(
           await Promise.allSettled(jobs);
         }
 
+        // RT/Metascore from the Wikidata snapshot index when no live source supplied them.
+        const indexRatings = lookupReviewScores(item.imdbId);
+        if (indexRatings.length > 0) addRatings(
+          indexRatings.filter((r) => {
+            const cur = ratingsMap.get(r.providerId);
+            return !cur || !cur.isAvailable || cur.value == null;
+          }),
+          true
+        );
         const mergedRatings = Array.from(ratingsMap.values());
         if (
           mergedRatings.length > 0 ||

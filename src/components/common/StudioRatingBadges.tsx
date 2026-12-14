@@ -153,6 +153,11 @@ export function RottenTomatoesCriticsBadge({
       {fresh ? <RtFreshTomatoIcon /> : <RtRottenSplatIcon />}
       {detailed && <SourceLabel>{lang === 'uz' ? 'Tanqidchilar' : 'Critics'}</SourceLabel>}
       <span className={valueText}>{Math.round(score)}%</span>
+      {reviewCount ? (
+        <span className="font-mono-num text-[11.5px] text-[var(--text-muted)]">
+          {formatVoteCountCompact(reviewCount, lang)} {lang === 'uz' ? 'taqriz' : 'reviews'}
+        </span>
+      ) : null}
       {detailed && isCertified && (
         <span className="text-[11px] font-medium text-[var(--text-muted)]">Certified Fresh</span>
       )}
@@ -212,9 +217,14 @@ export function MetascoreBadge({
   const title = `Metascore ${Math.round(score)}/100${reviewCount ? ` · ${reviewCount} ${lang === 'uz' ? 'taqriz' : 'reviews'}` : ''}`;
   return (
     <>
-      <span className={`${chipBase} ${userScore != null ? 'pr-2' : ''} ${className}`} title={title} aria-label={title} role="img">
+      <span className={`${chipBase} ${userScore != null || reviewCount ? 'pr-2' : ''} ${className}`} title={title} aria-label={title} role="img">
         <MetascoreBox score={score} />
         {userScore != null && <SourceLabel>Metascore</SourceLabel>}
+        {reviewCount ? (
+          <span className="font-mono-num text-[11.5px] text-[var(--text-muted)]">
+            {formatVoteCountCompact(reviewCount, lang)} {lang === 'uz' ? 'taqriz' : 'reviews'}
+          </span>
+        ) : null}
       </span>
       {userScore != null && (
         <span
