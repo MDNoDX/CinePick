@@ -14,6 +14,7 @@ import type {
   VideoItem,
 } from '../../src/types/movie.ts';
 import { movieCache } from '../lib/cache.ts';
+import { cachedProviderLoad } from '../lib/persistentCache.ts';
 import { fetchJsonWithRetry, maskSecret, sanitizeErrorMessage, UpstreamError } from '../lib/http.ts';
 import { getSeedRuntimeCeiling } from './imdbSuggest.ts';
 
@@ -510,7 +511,8 @@ export async function searchTmdbMovies(
 export async function getTmdbMovieDetails(tmdbId: number): Promise<Movie> {
   const cacheKey = `tmdb:detail:v2:${tmdbId}`;
 
-  const { value } = await movieCache.getOrLoad<Movie>(cacheKey, 1000 * 60 * 60 * 6, async () => {
+  void cacheKey;
+  const value = await cachedProviderLoad<Movie>({ provider: 'tmdb', entityId: `movie:${tmdbId}`, dataType: 'metadata', loader: async () => {
     const [config, genreMap, detail] = await Promise.all([
       getTmdbConfig(),
       getTmdbGenres('en-US'),
@@ -669,14 +671,15 @@ export async function getTmdbMovieDetails(tmdbId: number): Promise<Movie> {
       popularity: detail.popularity || 0,
       metadataUpdatedAt: new Date().toISOString(),
     };
-  });
+  } });
 
   return value;
 }
 
 export async function getTmdbTvDetails(tvId: number): Promise<Movie> {
   const cacheKey = `tmdb:tv-detail:v2:${tvId}`;
-  const { value } = await movieCache.getOrLoad<Movie>(cacheKey, 1000 * 60 * 60 * 6, async () => {
+  void cacheKey;
+  const value = await cachedProviderLoad<Movie>({ provider: 'tmdb', entityId: `tv:${tvId}`, dataType: 'metadata', loader: async () => {
     const [config, tvGenreMap, detail] = await Promise.all([
       getTmdbConfig(),
       getTmdbTvGenres('en-US'),
@@ -822,7 +825,7 @@ export async function getTmdbTvDetails(tvId: number): Promise<Movie> {
       popularity: detail.popularity || 0,
       metadataUpdatedAt: new Date().toISOString(),
     };
-  });
+  } });
 
   return value;
 }

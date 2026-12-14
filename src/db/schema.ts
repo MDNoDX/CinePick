@@ -7,6 +7,7 @@ import {
   serial,
   text,
   timestamp,
+  index,
   uniqueIndex,
 } from 'drizzle-orm/pg-core';
 import type {
@@ -170,3 +171,22 @@ export const localizedMovieCache = pgTable('localized_movie_cache', {
   payloadJson: jsonb('payload_json').$type<Movie>().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
+
+/** L2 provider cache (see server/lib/persistentCache.ts, which also creates it if missing). */
+export const providerCache = pgTable(
+  'provider_cache',
+  {
+    cacheKey: text('cache_key').primaryKey(),
+    provider: text('provider').notNull(),
+    entityId: text('entity_id').notNull(),
+    dataType: text('data_type').notNull(),
+    locale: text('locale').notNull().default('en'),
+    payload: jsonb('payload').notNull(),
+    retrievedAt: timestamp('retrieved_at', { withTimezone: true }).defaultNow().notNull(),
+    freshUntil: timestamp('fresh_until', { withTimezone: true }).notNull(),
+    staleUntil: timestamp('stale_until', { withTimezone: true }).notNull(),
+    sourceVersion: text('source_version').notNull().default('v1'),
+    validationState: text('validation_state').notNull().default('valid'),
+  },
+  (table) => [index('provider_cache_entity_idx').on(table.provider, table.entityId)]
+);

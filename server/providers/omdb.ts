@@ -1,6 +1,6 @@
 import type { FinancialMetric, Rating } from '../../src/types/movie.ts';
 import { fetchJsonWithRetry, maskSecret, sanitizeErrorMessage } from '../lib/http.ts';
-import { movieCache } from '../lib/cache.ts';
+import { cachedProviderLoad } from '../lib/persistentCache.ts';
 
 interface OmdbMovieResponse {
   Response: 'True' | 'False';
@@ -118,10 +118,12 @@ export async function fetchOmdbSupplemental(imdbId: string | null): Promise<Omdb
   const apiKey = process.env.OMDB_API_KEY!.trim();
 
   try {
-    const { value } = await movieCache.getOrLoad<OmdbMovieResponse>(
-      `omdb:v2:${imdbId}`,
-      1000 * 60 * 60 * 24,
-      async () => {
+    const value = await cachedProviderLoad<OmdbMovieResponse>({
+      provider: 'omdb',
+      entityId: imdbId,
+      dataType: 'ratings',
+      isValid: (d) => d.Response !== 'False',
+      loader: async () => {
         const url = `https://www.omdbapi.com/?i=${encodeURIComponent(imdbId)}&apikey=${encodeURIComponent(apiKey)}`;
         const data = await fetchJsonWithRetry<OmdbMovieResponse>('OMDb', url, {}, { timeoutMs: 7000, retries: 1 });
         if (data.Response === 'False') {
@@ -135,8 +137,8 @@ export async function fetchOmdbSupplemental(imdbId: string | null): Promise<Omdb
         omdbState.lastError = null;
         omdbState.recentFailures = 0;
         return data;
-      }
-    );
+      },
+    });
 
     const imdbNum = value.imdbRating && value.imdbRating !== 'N/A' ? Number(value.imdbRating) : null;
     const metascoreNum = value.Metascore && value.Metascore !== 'N/A' ? Number(value.Metascore) : null;

@@ -924,3 +924,39 @@ test('parseWikipediaInfoboxFinancials extracts USD budgets cleanly across ranges
   assert.equal(translateSentiment('Generally Favorable', 'uz'), 'Ijobiy baholar ustun');
 });
 
+
+test('cachedProviderLoad dedupes, caches valid payloads and skips invalid ones without a DB', async () => {
+  const { cachedProviderLoad } = await import('../server/lib/persistentCache.ts');
+  let calls = 0;
+  const load = () =>
+    cachedProviderLoad<{ ok: boolean }>({
+      provider: 'test',
+      entityId: 'valid-1',
+      dataType: 'ratings',
+      loader: async () => {
+        calls += 1;
+        return { ok: true };
+      },
+    });
+  const [a, b] = await Promise.all([load(), load()]);
+  assert.deepEqual(a, { ok: true });
+  assert.deepEqual(b, { ok: true });
+  await load();
+  assert.equal(calls, 1);
+
+  let badCalls = 0;
+  const loadBad = () =>
+    cachedProviderLoad<{ ok: boolean }>({
+      provider: 'test',
+      entityId: 'invalid-1',
+      dataType: 'ratings',
+      isValid: (v) => v.ok,
+      loader: async () => {
+        badCalls += 1;
+        return { ok: false };
+      },
+    });
+  await loadBad();
+  await loadBad();
+  assert.equal(badCalls, 2);
+});
