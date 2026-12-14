@@ -50,6 +50,7 @@ import type {
   WatchStatus,
 } from '../types/movie';
 import { STUDIO_CHARTS, studioProviderForCategory } from '../lib/studioCharts';
+import { ImdbLogoIcon, MetascoreBox, RtFreshTomatoIcon } from './common/StudioRatingBadges';
 import { StudioChartNav } from './search/StudioChartNav';
 import { StyledSelect } from './common/StyledSelect';
 import { TargetListBar } from './common/TargetListBar';
@@ -850,8 +851,14 @@ export function SearchView({
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)]'
                 }`}
               >
-                {ck === 'top_rated' && <Star className="h-3.5 w-3.5" aria-hidden="true" />}
-                <span>{t.discover.categories[ck]}</span>
+                {ck === 'top_rated' && <Star className="h-3.5 w-3.5 fill-[#F5C518] text-[#F5C518]" aria-hidden="true" />}
+                {ck === 'imdb_top_100' && <ImdbLogoIcon />}
+                {ck === 'metascore_top_100' && <MetascoreBox score={null} />}
+                {ck === 'rotten_tomatoes' && <RtFreshTomatoIcon />}
+                {ck === 'box_office_top_100' && (
+                  <span className="font-mono-num text-sm font-bold text-emerald-500" aria-hidden="true">$</span>
+                )}
+                <span className={ck === 'imdb_top_100' ? 'sr-only' : undefined}>{t.discover.categories[ck]}</span>
               </button>
             );
           })}

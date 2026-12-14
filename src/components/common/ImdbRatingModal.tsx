@@ -1,5 +1,5 @@
-import { Minus, Plus, Star, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { Check, Star, X } from 'lucide-react';
+import { type KeyboardEvent, type PointerEvent, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { type AppLanguage, COPY } from '../../lib/i18n';
 
@@ -13,6 +13,28 @@ interface ImdbRatingModalProps {
   onCommit: (rating: number | null) => void;
 }
 
+const MIN_RATING = 0.5;
+const MAX_RATING = 10;
+const CLOSE_AFTER_SAVE_MS = 450;
+
+const clampRating = (v: number) =>
+  Math.min(MAX_RATING, Math.max(MIN_RATING, Math.round(v * 10) / 10));
+
+/** Score colour that moves from red (low) through amber to green (high). */
+export function ratingColor(value: number | null): string {
+  if (value == null) return 'var(--text-muted)';
+  const hue = Math.round((Math.min(10, Math.max(0, value)) / 10) * 125);
+  return `hsl(${hue} 78% 46%)`;
+}
+
+const formatScore = (v: number | null) =>
+  v === null ? '?' : Math.abs(v - Math.round(v)) < 0.01 ? String(Math.round(v)) : v.toFixed(1);
+
+/**
+ * Personal rating dialog. The ten stars are a single slider: drag or tap anywhere on them to set
+ * a 0.1-precision score (5.5 fills five and a half stars); releasing the pointer saves it.
+ * Keyboard: arrows ±0.1, Page Up/Down ±1, digits set whole scores, Enter saves.
+ */
 export function ImdbRatingModal({
   open,
   title,
@@ -23,18 +45,34 @@ export function ImdbRatingModal({
   onCommit,
 }: ImdbRatingModalProps) {
   const t = COPY[lang];
-  const [draftRating, setDraftRating] = useState<number | null>(initialRating);
-  const [hoverStar, setHoverStar] = useState<number | null>(null);
+  const [draft, setDraft] = useState<number | null>(initialRating);
+  const [hover, setHover] = useState<number | null>(null);
+  const [saved, setSaved] = useState(false);
+  const draggingRef = useRef(false);
+  const trackRef = useRef<HTMLDivElement>(null);
+  const closeTimerRef = useRef<number | null>(null);
+
+  // Reset only when the dialog opens; saving changes initialRating and must not cancel the close.
+  const initialRef = useRef(initialRating);
+  initialRef.current = initialRating;
+  useEffect(() => {
+    if (!open) return;
+    setDraft(initialRef.current);
+    setHover(null);
+    setSaved(false);
+    requestAnimationFrame(() => trackRef.current?.focus());
+  }, [open]);
+
+  useEffect(
+    () => () => {
+      if (closeTimerRef.current) window.clearTimeout(closeTimerRef.current);
+    },
+    []
+  );
 
   useEffect(() => {
     if (!open) return;
-    setDraftRating(initialRating);
-    setHoverStar(null);
-  }, [open, initialRating]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
         onClose();
@@ -46,25 +84,68 @@ export function ImdbRatingModal({
 
   if (!open || typeof document === 'undefined') return null;
 
-  const displayScore = hoverStar ?? draftRating;
-  const formattedHero =
-    displayScore === null
-      ? '?'
-      : Math.abs(displayScore - Math.round(displayScore)) < 0.01
-      ? String(Math.round(displayScore))
-      : displayScore.toFixed(1);
-
-  const filledStars = Math.round(displayScore ?? 0);
-  const hasChanged =
-    draftRating !== null &&
-    (initialRating === null || Math.abs(draftRating - initialRating) >= 0.05);
-  const canRate = draftRating !== null && (hasChanged || initialRating === null);
-
-  const adjustDecimal = (delta: number) => {
-    const base = draftRating ?? 7.0;
-    const next = Math.max(0, Math.min(10, Math.round((base + delta) * 10) / 10));
-    setDraftRating(next);
+  const valueFromPointer = (clientX: number) => {
+    const rect = trackRef.current?.getBoundingClientRect();
+    if (!rect || rect.width === 0) return null;
+    return clampRating(((clientX - rect.left) / rect.width) * MAX_RATING);
   };
+
+  const commit = (value: number | null) => {
+    if (value === null) return;
+    onCommit(value);
+    setSaved(true);
+    if (closeTimerRef.current) window.clearTimeout(closeTimerRef.current);
+    closeTimerRef.current = window.setTimeout(onClose, CLOSE_AFTER_SAVE_MS);
+  };
+
+  const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    draggingRef.current = true;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const v = valueFromPointer(e.clientX);
+    if (v !== null) setDraft(v);
+    setSaved(false);
+  };
+
+  const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
+    const v = valueFromPointer(e.clientX);
+    if (v === null) return;
+    if (draggingRef.current) setDraft(v);
+    else if (e.pointerType === 'mouse') setHover(v);
+  };
+
+  const onPointerUp = (e: PointerEvent<HTMLDivElement>) => {
+    if (!draggingRef.current) return;
+    draggingRef.current = false;
+    const v = valueFromPointer(e.clientX) ?? draft;
+    setDraft(v);
+    setHover(null);
+    commit(v);
+  };
+
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const base = draft ?? 7;
+    let next: number | null = null;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowUp') next = base + 0.1;
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') next = base - 0.1;
+    else if (e.key === 'PageUp') next = base + 1;
+    else if (e.key === 'PageDown') next = base - 1;
+    else if (e.key === 'Home') next = MIN_RATING;
+    else if (e.key === 'End') next = MAX_RATING;
+    else if (/^[0-9]$/.test(e.key)) next = e.key === '0' ? 10 : Number(e.key);
+    else if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      commit(draft);
+      return;
+    }
+    if (next === null) return;
+    e.preventDefault();
+    setSaved(false);
+    setDraft(clampRating(next));
+  };
+
+  const shown = hover ?? draft;
+  const color = ratingColor(shown);
 
   return createPortal(
     <div
@@ -97,119 +178,74 @@ export function ImdbRatingModal({
         </h3>
 
         <p
-          className={`font-mono-num mt-4 text-5xl font-bold tracking-tight ${
-            displayScore !== null ? 'cp-grad-text' : 'text-[var(--text-muted)]'
-          }`}
-          aria-live="polite"
+          className="font-mono-num mt-4 text-5xl font-bold tracking-tight transition-colors duration-150"
+          style={{ color }}
+          aria-hidden="true"
         >
-          {formattedHero}
+          {formatScore(shown)}
+          <span className="ml-1 text-lg font-semibold text-[var(--text-muted)]">/10</span>
         </p>
 
-        {/* 10 Interactive Stars */}
+        {/* Ten stars acting as one 0.1-step slider */}
         <div
-          className="mt-5 flex items-center justify-center gap-1 sm:gap-1.5"
-          onMouseLeave={() => setHoverStar(null)}
+          ref={trackRef}
+          role="slider"
+          tabIndex={0}
+          aria-label={`${t.common.rateThis}: ${title}`}
+          aria-valuemin={MIN_RATING}
+          aria-valuemax={MAX_RATING}
+          aria-valuenow={draft ?? undefined}
+          aria-valuetext={draft === null ? '—' : `${draft.toFixed(1)} / 10`}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          onPointerCancel={() => {
+            draggingRef.current = false;
+          }}
+          onPointerLeave={() => setHover(null)}
+          onKeyDown={onKeyDown}
+          className="mx-auto mt-5 inline-flex cursor-pointer py-1 touch-none select-none rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-4 focus-visible:ring-offset-[var(--bg-surface)]"
         >
-          {Array.from({ length: 10 }, (_, idx) => {
-            const starVal = idx + 1;
-            const active = starVal <= filledStars;
+          {Array.from({ length: 10 }, (_, i) => {
+            // Each cell is exactly one star wide, so the pointer position maps 1:1 to the fill.
+            const fill = Math.min(1, Math.max(0, (shown ?? 0) - i));
             return (
-              <button
-                key={starVal}
-                type="button"
-                onMouseEnter={() => setHoverStar(starVal)}
-                onClick={() => setDraftRating(starVal)}
-                aria-label={`${starVal} / 10`}
-                className="group rounded-md p-1 transition-transform duration-100 hover:scale-125 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-              >
-                <Star
-                  className={`h-6 w-6 transition-colors duration-100 sm:h-7 sm:w-7 ${
-                    active
-                      ? 'fill-[var(--accent)] text-[var(--accent)] drop-shadow-[0_0_8px_rgba(232,155,60,0.4)]'
-                      : 'text-[var(--text-muted)]/60 group-hover:text-[var(--accent)]'
-                  }`}
-                />
-              </button>
+              <span key={i} className="relative block h-7 w-7 shrink-0 sm:h-9 sm:w-9" aria-hidden="true">
+                <Star className="absolute inset-0 h-full w-full text-[var(--text-muted)]/45" strokeWidth={1.5} />
+                <span
+                  className="absolute inset-y-0 left-0 overflow-hidden"
+                  style={{ width: `${fill * 100}%` }}
+                >
+                  <Star className="h-7 w-7 max-w-none sm:h-9 sm:w-9" strokeWidth={1.5} style={{ color, fill: color }} />
+                </span>
+              </span>
             );
           })}
         </div>
 
-        {/* Decimal 0.1 Fine-tune control */}
-        <div className="mt-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-3.5 py-2.5">
-          <div className="mb-1.5 flex items-center justify-between text-xs">
-            <span className="font-medium text-[var(--text-secondary)]">{t.common.fineTuneDecimal}</span>
-            <span className="font-mono-num font-bold text-[var(--accent)]">
-              {draftRating !== null ? `${draftRating.toFixed(1)} / 10` : '— / 10'}
+        <p className="mt-3 min-h-[18px] text-xs text-[var(--text-muted)]" aria-live="polite">
+          {saved ? (
+            <span className="inline-flex items-center gap-1 font-semibold text-[var(--rating-good)]">
+              <Check className="h-3.5 w-3.5" />
+              {t.common.rateSaved} · {draft?.toFixed(1)}
             </span>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => adjustDecimal(-0.1)}
-              aria-label="-0.1"
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--text-primary)]"
-            >
-              <Minus className="h-3.5 w-3.5" />
-            </button>
-            <input
-              type="range"
-              min={0}
-              max={10}
-              step={0.1}
-              value={draftRating ?? 0}
-              onChange={(e) => {
-                const parsed = Number(e.target.value);
-                if (Number.isFinite(parsed)) {
-                  setDraftRating(Math.round(parsed * 10) / 10);
-                }
-              }}
-              aria-label={t.common.fineTuneDecimal}
-              className="h-1.5 w-full cursor-pointer accent-[var(--accent)]"
-            />
-            <button
-              type="button"
-              onClick={() => adjustDecimal(0.1)}
-              aria-label="+0.1"
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--text-primary)]"
-            >
-              <Plus className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        </div>
+          ) : (
+            t.common.rateHint
+          )}
+        </p>
 
-        {/* Explicit Rate Commit + Remove Rating */}
-        <div className="mt-5 space-y-2">
+        {initialRating !== null && (
           <button
             type="button"
-            disabled={!canRate}
             onClick={() => {
-              if (draftRating !== null) {
-                onCommit(Math.round(draftRating * 10) / 10);
-                onClose();
-              }
+              onCommit(null);
+              onClose();
             }}
-            className={`w-full rounded-full py-2.5 text-sm font-bold transition-all ${
-              canRate
-                ? 'cp-accent-btn shadow-[0_8px_22px_-8px_rgba(232,155,60,0.6)]'
-                : 'cursor-not-allowed bg-[var(--bg-inset)] text-[var(--text-muted)] opacity-60'
-            }`}
+            className="mt-3 w-full rounded-full py-2 text-xs font-semibold text-[var(--text-secondary)] transition-colors hover:bg-red-500/10 hover:text-[var(--danger)]"
           >
-            {t.common.rateSubmit}
+            {t.common.removeRating}
           </button>
-
-          {initialRating !== null && (
-            <button
-              type="button"
-              onClick={() => {
-                onCommit(null);
-                onClose();
-              }}
-              className="w-full rounded-full py-2 text-xs font-semibold text-[var(--text-secondary)] transition-colors hover:bg-red-500/10 hover:text-[var(--danger)]"
-            >
-              {t.common.removeRating}
-            </button>
-          )}
-        </div>
+        )}
       </div>
     </div>,
     document.body

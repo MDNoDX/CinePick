@@ -333,7 +333,7 @@ export function HomeView({
                               item.castNames && item.castNames.length > 0
                                 ? item.castNames.slice(0, 2).join(', ')
                                 : getGenreLineLocalized(item.genres, lang, 2),
-                              rating ? `IMDb ${rating.value?.toFixed(1)}` : null,
+                              rating?.value != null ? `${rating.providerId === 'tmdb' ? 'TMDB' : 'IMDb'} ${rating.value.toFixed(1)}` : null,
                             ]
                               .filter(Boolean)
                               .join(' · ')}

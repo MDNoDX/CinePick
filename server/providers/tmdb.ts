@@ -918,9 +918,10 @@ function buildTmdbMovieDiscoverRequest(filters: DiscoverFilters): {
       }
       break;
     case 'hidden_gems':
-      params['vote_average.gte'] = filters.minRating ?? 7.4;
-      params['vote_count.gte'] = 150;
-      params['vote_count.lte'] = 2200;
+      // Shown as "Classics": well-voted, highly rated films released before 1990.
+      params['vote_average.gte'] = filters.minRating ?? 7.6;
+      params['vote_count.gte'] = 1000;
+      if (!filters.yearTo) params['primary_release_date.lte'] = '1989-12-31';
       params.sort_by = 'vote_average.desc';
       break;
     case 'plot_twist':
@@ -1045,9 +1046,10 @@ function buildTmdbTvDiscoverRequest(filters: DiscoverFilters): {
     params.sort_by = 'vote_average.desc';
     params['vote_count.gte'] = 300;
   } else if (filters.category === 'hidden_gems') {
+    // Shown as "Classics": well-voted, highly rated series that premiered before 2000.
     params['vote_average.gte'] = filters.minRating ?? 7.6;
-    params['vote_count.gte'] = 100;
-    params['vote_count.lte'] = 1800;
+    params['vote_count.gte'] = 300;
+    if (!filters.yearTo) params['first_air_date.lte'] = '1999-12-31';
     params.sort_by = 'vote_average.desc';
   } else if (filters.category === 'plot_twist') {
     params.with_genres = '9648|80';

@@ -6,12 +6,13 @@ Vite + React 19 frontend, Express (`server.ts`) backend, Drizzle + Cloud SQL Pos
 - `npm run dev` (tsx server.ts, Vite middleware) · `npx tsc --noEmit` · `npx tsx --test tests/cinepick.test.ts` · `npx vite build`
 
 ## Invariants
-- Ratings are always shown with an explicit source label (IMDb / TMDB / RT Critics / RT Audience / Metascore / Personal). Never infer "Certified Fresh"; never label a TMDB score as IMDb.
+- Ratings are always shown with an explicit source label (IMDb / TMDB / RT Critics / RT Audience / Metascore / Personal): a text label or a brand mark from `StudioRatingBadges.tsx` with the provider name as aria-label/title. Never infer "Certified Fresh"; never label a TMDB score as IMDb.
 - DB upserts must be scoped to `userId` (`setWhere`), never trust client ids.
 - Secrets stay server-side; no `VITE_` secrets. Local `.env` is gitignored.
 - z-index: use `z-(--z-*)` layer tokens from `src/index.css`.
 
 ## Status (2026-12-14)
 Done: IDOR fixes, cache-clear admin guard, source-labelled rating chips, type scale >=12px, gradient tokens, z-layer tokens, new logo/favicon/PWA icons, code splitting, L2 Postgres provider cache (`server/lib/persistentCache.ts`), scrapers off unless `ENABLE_UNOFFICIAL_SOURCES=true`, Search discover on useInfiniteQuery, Vercel build (`scripts/build-vercel.mjs`), mobile duel side-by-side, browser QA (Home/Search/Detail/Rate/Duel/Assistant UI/Profile, 1440/1280/390, light+dark).
-Open: Box Office modes (Domestic/Adjusted/Multiple/Opening/Yearly), Search suggest -> useQuery, Assistant research quality, guest->cloud conflict handling.
+Done (studio charts): `/api/movies/studio-chart` + `StudioChartNav` for IMDb (dataset), RT Tomatometer and Metascore (Wikidata snapshots); unsupported sections listed in `src/lib/studioCharts.ts`. Rating dialog = draggable 0.1-step stars, saves on release/Enter. "Hidden Gems" chip is now "Classics" (pre-1990 films / pre-2000 series).
+Open: Search suggest -> useQuery, Assistant research quality, guest->cloud conflict handling.
 Deploy blockers: TMDB token not configured; Cloud SQL `ai-studio-4c36c441` (asia-southeast1) has no public IP; no local `.env`.

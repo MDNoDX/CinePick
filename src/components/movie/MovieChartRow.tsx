@@ -20,6 +20,10 @@ import {
 import { type AppLanguage, COPY, getGenreLineLocalized } from '../../lib/i18n';
 import {
   ImdbBadge,
+  ImdbLogoIcon,
+  MetascoreBox,
+  RtFreshTomatoIcon,
+  RtRottenSplatIcon,
   MetascoreBadge,
   PopcornmeterBadge,
   RottenTomatoesCriticsBadge,
@@ -423,7 +427,11 @@ function StudioMetrics({
     ) : null;
   const imdbScore =
     imdb?.value != null ? (
-      <span className={section === 'imdb_top_rated' ? strong : soft}>IMDb {imdb.value.toFixed(1)}</span>
+      <span className={`inline-flex items-center gap-1.5 ${section === 'imdb_top_rated' ? strong : soft}`}>
+        <ImdbLogoIcon />
+        <span className="sr-only">IMDb</span>
+        {imdb.value.toFixed(1)}
+      </span>
     ) : null;
 
   if (section === 'imdb_top_rated' || section === 'imdb_most_votes') {
@@ -447,12 +455,19 @@ function StudioMetrics({
   const primary = section.startsWith('rt_') ? rt : mc;
   const reviewCount = primary?.breakdown?.reviewCount ?? null;
   const byCount = section === 'rt_most_reviewed' || section === 'mc_most_reviews';
+  const isRt = section.startsWith('rt_');
   const scoreText =
-    primary?.value == null
-      ? null
-      : section.startsWith('rt_')
-      ? `${t.tomatometer} ${Math.round(primary.value)}%`
-      : `Metascore ${Math.round(primary.value)}`;
+    primary?.value == null ? null : (
+      <span className="inline-flex items-center gap-1.5" title={isRt ? `${t.tomatometer} ${Math.round(primary.value)}%` : `Metascore ${Math.round(primary.value)}`}>
+        {isRt ? (
+          primary.value >= 60 ? <RtFreshTomatoIcon /> : <RtRottenSplatIcon />
+        ) : (
+          <MetascoreBox score={primary.value} />
+        )}
+        {isRt ? `${Math.round(primary.value)}%` : null}
+        <span className="sr-only">{isRt ? t.tomatometer : 'Metascore'}</span>
+      </span>
+    );
   const countText = reviewCount != null ? `${reviewCount.toLocaleString('en-US')} ${t.criticReviews}` : null;
 
   return (
@@ -474,8 +489,10 @@ function StudioMetrics({
         </span>
       )}
       {imdb?.value != null && (
-        <span className={chip}>
-          IMDb {imdb.value.toFixed(1)}
+        <span className={`inline-flex items-center gap-1.5 ${chip}`}>
+          <ImdbLogoIcon className="h-3.5 w-[31px]" />
+          <span className="sr-only">IMDb</span>
+          {imdb.value.toFixed(1)}
           {imdb.voteCount != null ? ` · ${formatCount(imdb.voteCount, lang)}` : ''}
         </span>
       )}
