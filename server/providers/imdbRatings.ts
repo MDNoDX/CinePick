@@ -217,6 +217,35 @@ export async function getTopWeightedImdbEntries(
   return entries.slice(0, limit);
 }
 
+/**
+ * Lists titles straight from IMDb's published ratings dataset. `rating` is the weighted rating
+ * IMDb itself publishes; nothing is recomputed here.
+ */
+export async function listImdbDatasetEntries(options: {
+  minVotes: number;
+  sortBy: 'rating' | 'votes';
+  limit: number;
+}): Promise<Array<{ imdbId: string; rating: number; votes: number }>> {
+  await Promise.race([ensureImdbRatingsIndex(), new Promise((r) => setTimeout(r, 6000))]);
+  if (!indexData) return [];
+  const { ids, ratings10, votes, count } = indexData;
+  const out: Array<{ imdbId: string; rating: number; votes: number }> = [];
+  for (let i = 0; i < count; i += 1) {
+    if (votes[i] < options.minVotes) continue;
+    out.push({
+      imdbId: `tt${String(ids[i]).padStart(7, '0')}`,
+      rating: ratings10[i] / 10,
+      votes: votes[i],
+    });
+  }
+  out.sort((a, b) =>
+    options.sortBy === 'votes'
+      ? b.votes - a.votes || b.rating - a.rating
+      : b.rating - a.rating || b.votes - a.votes
+  );
+  return out.slice(0, options.limit);
+}
+
 export async function lookupImdbRating(
   imdbId: string | null | undefined,
   mediaType?: 'movie' | 'series' | 'animation' | null

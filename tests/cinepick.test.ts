@@ -1261,3 +1261,29 @@ test('syncOutbox replays only the signed-in owner entries and drops others', asy
   assert.deepEqual(seen, [{ a: 1 }]);
   assert.equal(loadOutbox(store).length, 0);
 });
+
+test('aggregateReviewRows keeps the latest statement per title and the earliest year', async () => {
+  const { aggregateReviewRows } = await import('../server/providers/studioCharts.ts');
+  const rows = aggregateReviewRows([
+    { imdbId: 'tt0000001', score: 90, reviewCount: 100, asOf: '2020-01-01', title: 'A', year: 2001, kind: 'movie' },
+    { imdbId: 'tt0000001', score: 92, reviewCount: 140, asOf: '2024-05-01', title: null, year: 2000, kind: 'movie' },
+    { imdbId: 'tt0000002', score: 70, reviewCount: 50, asOf: null, title: 'B', year: 1999, kind: 'series' },
+  ]);
+  const a = rows.find((r) => r.imdbId === 'tt0000001');
+  assert.equal(rows.length, 2);
+  assert.equal(a?.score, 92);
+  assert.equal(a?.reviewCount, 140);
+  assert.equal(a?.asOf, '2024-05-01');
+  assert.equal(a?.year, 2000);
+  assert.equal(a?.title, 'A');
+});
+
+test('studio chart config keeps provider sections independent', async () => {
+  const { STUDIO_CHARTS, isStudioSectionForProvider, decadeRange } = await import('../src/lib/studioCharts.ts');
+  assert.deepEqual(STUDIO_CHARTS.imdb.sections, ['imdb_top_rated', 'imdb_most_votes']);
+  assert.equal(isStudioSectionForProvider('imdb', 'rt_tomatometer'), false);
+  assert.equal(isStudioSectionForProvider('metascore', 'mc_most_reviews'), true);
+  assert.ok(STUDIO_CHARTS.rotten_tomatoes.unsupported.includes('rt_certified_fresh'));
+  assert.deepEqual(decadeRange('1970s'), { from: 1970, to: 1979 });
+  assert.equal(decadeRange('all'), null);
+});

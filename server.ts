@@ -1,4 +1,6 @@
 import 'dotenv/config';
+import { getStudioChart, warmStudioChartPools } from './server/providers/studioCharts.ts';
+import { isStudioSectionForProvider, STUDIO_DECADES } from './src/lib/studioCharts.ts';
 import express from 'express';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
@@ -7,6 +9,8 @@ import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import type {
   BoxOfficeDecadeFilter,
+  StudioChartDecade,
+  DiscoverMediaType,
   BoxOfficeResearchMode,
   DiscoverFilters,
   SharedRankingSnapshot,
@@ -384,6 +388,28 @@ app.get('/api/movies/box-office', async (req, res) => {
     const status = err instanceof UpstreamError ? err.status : 502;
     return res.status(status).json({ error: sanitizeErrorMessage(err) });
   }
+});
+
+app.get('/api/movies/studio-chart', async (req, res) => {
+  const providerRaw = typeof req.query.provider === 'string' ? req.query.provider : '';
+  const sectionRaw = typeof req.query.section === 'string' ? req.query.section : '';
+  const decadeRaw = typeof req.query.decade === 'string' ? req.query.decade : 'all';
+  const mtRaw = typeof req.query.mediaType === 'string' ? req.query.mediaType : 'all';
+  const lang = req.query.lang === 'uz' ? 'uz' : 'en';
+  const page = Math.max(1, Math.min(13, Number(req.query.page) || 1));
+
+  if (providerRaw !== 'imdb' && providerRaw !== 'rotten_tomatoes' && providerRaw !== 'metascore') {
+    return res.status(400).json({ error: 'Unknown chart provider.' });
+  }
+  if (!isStudioSectionForProvider(providerRaw, sectionRaw)) {
+    return res.status(400).json({ error: 'Unknown chart section for this provider.' });
+  }
+  const decade = (STUDIO_DECADES as string[]).includes(decadeRaw) ? (decadeRaw as StudioChartDecade) : 'all';
+  const mediaType = (ALLOWED_MEDIA_TYPES.has(mtRaw) ? mtRaw : 'all') as DiscoverMediaType;
+
+  const data = await getStudioChart({ provider: providerRaw, section: sectionRaw, decade, mediaType, page, lang });
+  res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600');
+  return res.json(data);
 });
 
 app.get('/api/movies/person/:personId', async (req, res) => {
@@ -1045,6 +1071,8 @@ async function startServer() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`CinePick server running on http://0.0.0.0:${PORT}`);
+    // Studio chart pools are large; build them once in the background after startup.
+    setTimeout(() => warmStudioChartPools(), 20_000).unref();
   });
 }
 

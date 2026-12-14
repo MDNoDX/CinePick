@@ -186,6 +186,31 @@ export interface BoxOfficeResearchResponse {
   referenceYear: number;
 }
 
+/** Rating-provider studio charts (Search -> Studio Charts). Box Office has its own research modes. */
+export type StudioChartProvider = 'imdb' | 'rotten_tomatoes' | 'metascore';
+
+export type StudioChartSection =
+  | 'imdb_top_rated'
+  | 'imdb_most_votes'
+  | 'rt_tomatometer'
+  | 'rt_most_reviewed'
+  | 'mc_metascore'
+  | 'mc_most_reviews';
+
+export type StudioChartDecade = 'all' | '2020s' | '2010s' | '2000s' | '1990s' | '1980s' | '1970s' | 'classic';
+
+export interface StudioChartResponse {
+  provider: StudioChartProvider;
+  section: StudioChartSection;
+  decade: StudioChartDecade;
+  results: MovieSummary[];
+  totalPages: number;
+  /** Plain statement of source, eligibility and sort order shown under the navigation. */
+  methodologyNote: string;
+  /** Set when the source could not be reached; results may be empty. */
+  unavailableReason: string | null;
+}
+
 export interface Movie extends MovieSummary {
   tagline: string | null;
   productionCountries: string[];
