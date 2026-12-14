@@ -921,7 +921,7 @@ export function MovieDetailModal({
                             lang
                           )}
                         </span>
-                        <p className="text-[10px] text-[var(--text-muted)]">
+                        <p className="text-xs text-[var(--text-muted)]">
                           {lang === 'uz'
                             ? 'US BLS CPI-U · faqat AQSh ichki bozori'
                             : 'US BLS CPI-U · US Domestic market only'}

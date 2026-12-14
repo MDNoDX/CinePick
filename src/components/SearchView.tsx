@@ -797,7 +797,7 @@ export function SearchView({
                 {ck === 'top_rated' && <Star className="h-3.5 w-3.5 text-[#F5C518] fill-[#F5C518]" />}
                 {ck === 'imdb_top_100' && <ImdbLogoIcon className="h-3 w-6 inline-block" />}
                 {ck === 'metascore_top_100' && (
-                  <span className="flex h-3.5 w-3.5 items-center justify-center rounded-[2px] bg-[#00CE7A] text-[9px] font-black text-black">
+                  <span className="flex h-3.5 w-3.5 items-center justify-center rounded-[2px] bg-[#00CE7A] text-xs font-black text-black">
                     M
                   </span>
                 )}
@@ -1064,7 +1064,7 @@ export function SearchView({
               <div className="flex min-w-0 items-center gap-2.5">
                 <Sparkles className="h-4 w-4 shrink-0 text-[var(--accent)]" />
                 <div className="min-w-0">
-                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--accent)]">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-[var(--accent)]">
                     {t.search.aiFilterBannerTitle}
                   </p>
                   <p className="text-xs text-[var(--text-primary)]">{aiFilterBanner}</p>
@@ -1122,7 +1122,7 @@ export function SearchView({
               <Tags className="h-3.5 w-3.5" />
               <span>{t.search.genresLabel}</span>
               {selectedGenreIds.length > 0 && (
-                <span className="flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--accent)] px-1 text-[10px] font-bold text-[var(--accent-ink)]">
+                <span className="flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--accent)] px-1 text-xs font-bold text-[var(--accent-ink)]">
                   {selectedGenreIds.length}
                 </span>
               )}
@@ -1136,7 +1136,7 @@ export function SearchView({
               <div
                 aria-hidden="true"
                 onClick={() => setShowGenresDrawer(false)}
-                className="fixed inset-0 z-40 bg-black/55 backdrop-blur-xs sm:hidden"
+                className="fixed inset-0 z-(--z-modal) bg-black/55 backdrop-blur-xs sm:hidden"
               />
               <div
                 role="dialog"
@@ -1152,7 +1152,7 @@ export function SearchView({
                     <span className="text-xs font-semibold text-[var(--text-primary)]">
                       {lang === 'uz' ? "Janrlar bo'yicha saralash" : 'Filter by genres'}
                     </span>
-                    <span className="font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
+                    <span className="font-mono text-xs tabular-nums text-[var(--text-muted)]">
                       {selectedGenreIds.length} {lang === 'uz' ? 'tanlandi' : 'selected'}
                     </span>
                   </div>
@@ -1217,7 +1217,7 @@ export function SearchView({
               <div
                 aria-hidden="true"
                 onClick={() => setShowFilters(false)}
-                className="fixed inset-0 z-40 bg-black/55 backdrop-blur-xs sm:hidden"
+                className="fixed inset-0 z-(--z-modal) bg-black/55 backdrop-blur-xs sm:hidden"
               />
               <div
                 role="dialog"
@@ -1415,7 +1415,7 @@ export function SearchView({
                         {t.discover.runtimeTarget}
                       </span>
                       {filters.runtimeTargetMinutes && (
-                        <span className="font-mono text-[11px] text-[var(--accent)] tabular-nums">
+                        <span className="font-mono text-xs text-[var(--accent)] tabular-nums">
                           {t.discover.runtimeWindow
                             .replace('{target}', String(filters.runtimeTargetMinutes))
                             .replace('{min}', String(Math.max(15, filters.runtimeTargetMinutes - 15)))

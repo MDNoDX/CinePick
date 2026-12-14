@@ -223,7 +223,7 @@ export function FinalSelectionView({
                     value={shareUrl}
                     onFocus={(e) => e.currentTarget.select()}
                     aria-label={t.final.shareLinkLabel}
-                    className="min-w-0 flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                    className="min-w-0 flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 font-mono text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
                   />
                 </>
               ) : null}
