@@ -12,6 +12,6 @@ Vite + React 19 frontend, Express (`server.ts`) backend, Drizzle + Cloud SQL Pos
 - z-index: use `z-(--z-*)` layer tokens from `src/index.css`.
 
 ## Status (2026-12-14)
-Done: IDOR fixes, cache-clear admin guard, rating chips, type scale >=12px, gradient tokens, Home simplification, grounded rec reasons.
-Open: Postgres L2 provider cache, scraper removal (RT/Metacritic/BOM/Google), Search -> useInfiniteQuery, logo/favicon, Box Office modes, Vercel deploy.
-Deploy blockers: TMDB token not configured; Cloud SQL `ai-studio-4c36c441` (asia-southeast1) has no public IP.
+Done: IDOR fixes, cache-clear admin guard, source-labelled rating chips, type scale >=12px, gradient tokens, z-layer tokens, new logo/favicon/PWA icons, code splitting, L2 Postgres provider cache (`server/lib/persistentCache.ts`), scrapers off unless `ENABLE_UNOFFICIAL_SOURCES=true`, Search discover on useInfiniteQuery, Vercel build (`scripts/build-vercel.mjs`), mobile duel side-by-side, browser QA (Home/Search/Detail/Rate/Duel/Assistant UI/Profile, 1440/1280/390, light+dark).
+Open: Box Office modes (Domestic/Adjusted/Multiple/Opening/Yearly), Search suggest -> useQuery, Assistant research quality, guest->cloud conflict handling.
+Deploy blockers: TMDB token not configured; Cloud SQL `ai-studio-4c36c441` (asia-southeast1) has no public IP; no local `.env`.

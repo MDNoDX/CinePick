@@ -177,7 +177,13 @@ export default function App() {
       />
 
       <main className={`mx-auto w-full ${fitView ? 'max-w-none px-3' : 'max-w-7xl'} flex-1 px-4 pt-6 sm:px-6 sm:pt-8 lg:px-8`}>
-        <Suspense fallback={<div className="min-h-[60vh]" aria-busy="true" />}>
+        <Suspense
+          fallback={
+            <div className="flex min-h-[60vh] items-center justify-center" aria-busy="true">
+              <span className="h-7 w-7 animate-spin rounded-full border-2 border-[var(--border-strong)] border-t-[var(--accent)] motion-reduce:animate-none" />
+            </div>
+          }
+        >
         <AnimatePresence mode="wait">
           <motion.div
             key={activeStageKey}
