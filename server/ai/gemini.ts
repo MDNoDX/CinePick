@@ -1,3 +1,4 @@
+import { getGeminiModelChain, getPrimaryGeminiModel } from './models.ts';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
@@ -23,20 +24,8 @@ interface KeySlotState {
   lastError: string | null;
 }
 
-const ALLOWED_MODELS = new Set([
-  'gemini-4-hydrogen',
-  'gemini-3.1-flash-lite',
-  'gemini-4-neon',
-  'gemini-4-carbon',
-  'gemini-4-argon',
-]);
-
 export function getActiveGeminiModel(): string {
-  const configured = process.env.GEMINI_MODEL?.trim();
-  if (configured && ALLOWED_MODELS.has(configured)) {
-    return configured;
-  }
-  return 'gemini-4-hydrogen';
+  return getPrimaryGeminiModel();
 }
 
 const keyPool: KeySlotState[] = [];
@@ -159,7 +148,7 @@ async function runWithKeyPool<T>(task: (ai: GoogleGenAI, model: string) => Promi
   }
 
   const primaryModel = getActiveGeminiModel();
-  const fallbackModel = primaryModel === 'gemini-3.1-flash-lite' ? 'gemini-4-carbon' : 'gemini-3.1-flash-lite';
+  const fallbackModel = getGeminiModelChain().find((m) => m !== primaryModel) || primaryModel;
   let lastError: unknown;
 
   for (const slot of eligible) {

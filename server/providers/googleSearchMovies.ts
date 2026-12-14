@@ -1,3 +1,4 @@
+import { getGeminiModelChain } from '../ai/models.ts';
 import { GoogleGenAI } from '@google/genai';
 import { createHash } from 'node:crypto';
 import type { Movie, MovieSummary, Rating, WebSourceLink } from '../../src/types/movie.ts';
@@ -105,7 +106,7 @@ async function runFastGroundedSearch(prompt: string): Promise<{ text: string; so
     httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
   });
 
-  const modelsToTry = ['gemini-3.1-flash-lite', 'gemini-4-hydrogen'];
+  const modelsToTry = getGeminiModelChain(true);
   let lastErr: unknown;
 
   for (const model of modelsToTry) {

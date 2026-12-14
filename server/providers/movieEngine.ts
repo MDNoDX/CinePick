@@ -1179,11 +1179,19 @@ export async function discoverMovies(
   if (isTmdbConfigured()) {
     try {
       const res = await discoverTmdbMovies(filters);
+      const isScoreChart = filters.category === 'rotten_tomatoes' || filters.category === 'metascore_top_100';
       await hydrateMovieSummaries(res.results, {
-        timeoutMs: 1050,
+        timeoutMs: isScoreChart ? 4500 : 1050,
         enrichRtCount: 18,
         enrichMetascoreCount: 18,
       });
+      if (isScoreChart) {
+        // Rank by the chart's own source; titles without that score sink to the bottom.
+        const pid = filters.category === 'rotten_tomatoes' ? 'rotten_tomatoes_critics' : 'metacritic_omdb';
+        const scoreOf = (m: MovieSummary) =>
+          m.ratings.find((r) => r.providerId === pid && r.isAvailable)?.value ?? -1;
+        res.results.sort((a, b) => scoreOf(b) - scoreOf(a));
+      }
 
       let filteredResults = res.results;
       if (

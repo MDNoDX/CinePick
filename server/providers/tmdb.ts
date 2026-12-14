@@ -881,6 +881,17 @@ function buildTmdbMovieDiscoverRequest(filters: DiscoverFilters): {
   };
 
   switch (filters.category) {
+    // Chart categories served from authorized TMDB data (scraped charts are off by policy).
+    case 'box_office_top_100':
+      params.sort_by = 'revenue.desc';
+      params['vote_count.gte'] = 200;
+      break;
+    case 'imdb_top_100':
+    case 'rotten_tomatoes':
+    case 'metascore_top_100':
+      params.sort_by = 'vote_average.desc';
+      params['vote_count.gte'] = 3000;
+      break;
     case 'trending':
       if (!hasDeepFilter && (!filters.mediaType || filters.mediaType === 'all' || filters.mediaType === 'movie')) {
         endpoint = '/trending/movie/week';

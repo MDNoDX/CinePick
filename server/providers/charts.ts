@@ -1,3 +1,5 @@
+import { fetchOmdbSupplemental } from './omdb.ts';
+import { allowUnofficialSources, SourceDisabledError } from '../lib/sourcePolicy.ts';
 import type { DiscoverMediaType, MovieSummary, Rating } from '../../src/types/movie.ts';
 import { movieCache } from '../lib/cache.ts';
 import { fetchJsonWithRetry } from '../lib/http.ts';
@@ -160,6 +162,7 @@ export function parseBoxOfficeMojoTitleFinancials(html: string): BomTitleFinanci
 export async function lookupBoxOfficeMojoTitleFinancials(
   imdbId?: string | null
 ): Promise<BomTitleFinancials | null> {
+  if (!allowUnofficialSources()) return null;
   const cleanId = imdbId?.trim();
   if (!cleanId || !/^tt\d{5,}$/i.test(cleanId)) return null;
 
@@ -405,6 +408,7 @@ export async function lookupRottenTomatoesRatingsByTitle(
   year?: number | null,
   options: { mediaType?: MovieSummary['mediaType'] | null; includeFullScorecard?: boolean } = {}
 ): Promise<Rating[]> {
+  if (!allowUnofficialSources()) return [];
   const cleanTitle = title.trim();
   if (!cleanTitle || cleanTitle.length < 2) return [];
 
@@ -677,6 +681,17 @@ export async function hydrateMovieSummaries(
           item.ratings = [meta.rating, ...item.ratings];
         }
       }),
+      // Policy path: RT critics + Metascore come from the OMDb API (one call per title).
+      ...(!allowUnofficialSources()
+        ? Array.from(new Set([...needsRt, ...needsMc]))
+            .filter((item) => item.imdbId)
+            .slice(0, 18)
+            .map(async (item) => {
+              const omdb = await fetchOmdbSupplemental(item.imdbId);
+              const available = omdb.ratings.filter((r) => r.isAvailable);
+              if (available.length > 0) mergeItemRatings(item, available);
+            })
+        : []),
       ...needsRt.map(async (item) => {
         const rtList = await lookupRottenTomatoesRatingsByTitle(item.title, item.releaseYear, {
           mediaType: item.mediaType ?? null,
@@ -711,6 +726,7 @@ export async function getBoxOfficeMojoTop100(
   provider: 'google_search';
   fallbackNotice: string | null;
 }> {
+  if (!allowUnofficialSources()) throw new SourceDisabledError('Box Office Mojo');
   if (mediaType === 'series') {
     return {
       results: [],
@@ -972,6 +988,7 @@ export async function getRottenTomatoesTopChart(
   provider: 'google_search';
   fallbackNotice: string | null;
 }> {
+  if (!allowUnofficialSources()) throw new SourceDisabledError('Rotten Tomatoes chart');
   const kindKey = mediaType === 'series' ? 'tv_series_browse' : 'movies_at_home';
   const cacheKey = `chart:rotten-tomatoes:${kindKey}:v1`;
 

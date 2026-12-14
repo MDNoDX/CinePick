@@ -61,6 +61,25 @@ app.use((_req, res, next) => {
   next();
 });
 
+// Optional CORS for split deployments (frontend and API on different origins).
+const allowedOrigins = new Set(
+  (process.env.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean)
+);
+app.use((req, res, next) => {
+  const origin = req.headers.origin;
+  if (origin && allowedOrigins.has(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+    if (req.method === 'OPTIONS') return res.status(204).end();
+  }
+  next();
+});
+
 // Per-IP rate limiter for AI endpoints
 const aiRateLimitMap = new Map<string, { count: number; resetAt: number }>();
 function checkAiRateLimit(ip: string): boolean {
@@ -868,4 +887,9 @@ async function startServer() {
   });
 }
 
-startServer();
+// On Vercel the app runs as a function (see scripts/build-vercel.mjs); elsewhere it listens.
+if (!process.env.VERCEL) {
+  void startServer();
+}
+
+export default app;

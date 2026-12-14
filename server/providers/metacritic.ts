@@ -1,3 +1,4 @@
+import { allowUnofficialSources, SourceDisabledError } from '../lib/sourcePolicy.ts';
 import type { DiscoverMediaType, MovieSummary, Rating } from '../../src/types/movie.ts';
 import { movieCache } from '../lib/cache.ts';
 import { fetchJsonWithRetry } from '../lib/http.ts';
@@ -279,6 +280,7 @@ export async function lookupMetacriticByTitle(
 ): Promise<{ ratings: Rating[]; sentiment: string | null }> {
   const clean = title.trim();
   if (!clean || clean.length < 2) {
+  if (!allowUnofficialSources()) return { ratings: [], sentiment: null };
     return { ratings: [], sentiment: null };
   }
 
@@ -377,6 +379,7 @@ export function getCachedMetacriticLookup(
 }
 
 export async function enrichUserCountsForMetacriticPage(items: MovieSummary[]): Promise<void> {
+  if (!allowUnofficialSources()) return;
   const targets = items.slice(0, 12);
   await Promise.race([
     Promise.allSettled(
@@ -452,6 +455,7 @@ export async function getMetascoreTop100Chart(
   provider: 'google_search';
   fallbackNotice: string | null;
 }> {
+  if (!allowUnofficialSources()) throw new SourceDisabledError('Metacritic chart');
   const productType = mediaType === 'series' ? 'shows' : 'movies';
   const cacheKey = `chart:metascore-top100:${productType}:v1`;
 
