@@ -27,6 +27,10 @@ import type {
   ThemeMode,
   UserPreferences,
   UserProfile,
+  StudioChartDecade,
+  StudioChartProvider,
+  StudioChartResponse,
+  StudioChartSection,
 } from '../../types/movie';
 import { authFetch, getAuthHeaders } from '../firebase';
 
@@ -169,6 +173,29 @@ export async function fetchBoxOfficeResearchApi(
   if (options.fast) params.set('fast', '1');
   const res = await fetch(`/api/movies/box-office?${params.toString()}`, { signal });
   return handleResponse<BoxOfficeResearchResponse>(res);
+}
+
+export async function fetchStudioChartApi(
+  options: {
+    provider: StudioChartProvider;
+    section: StudioChartSection;
+    decade: StudioChartDecade;
+    mediaType: DiscoverMediaType;
+    page: number;
+  },
+  signal?: AbortSignal,
+  lang: 'en' | 'uz' = 'en'
+): Promise<StudioChartResponse> {
+  const params = new URLSearchParams({
+    provider: options.provider,
+    section: options.section,
+    decade: options.decade,
+    lang,
+    page: String(options.page),
+  });
+  if (options.mediaType !== 'all') params.set('mediaType', options.mediaType);
+  const res = await fetch(`/api/movies/studio-chart?${params.toString()}`, { signal });
+  return handleResponse<StudioChartResponse>(res);
 }
 
 export async function enrichMoviesBatchApi(

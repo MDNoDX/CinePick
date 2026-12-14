@@ -1,4 +1,4 @@
-import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Check,
   ChevronDown,
@@ -19,6 +19,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   discoverMoviesApi,
   enrichMoviesBatchApi,
+  fetchStudioChartApi,
   parseNaturalSearchQueryApi,
 } from '../lib/api/client';
 import {
@@ -43,9 +44,13 @@ import type {
   MovieUserState,
   Rating,
   RuntimeBoundsInfo,
+  StudioChartDecade,
+  StudioChartProvider,
+  StudioChartSection,
   WatchStatus,
 } from '../types/movie';
-import { ImdbLogoIcon, RtCertifiedFreshIcon } from './common/StudioRatingBadges';
+import { STUDIO_CHARTS, studioProviderForCategory } from '../lib/studioCharts';
+import { StudioChartNav } from './search/StudioChartNav';
 import { StyledSelect } from './common/StyledSelect';
 import { TargetListBar } from './common/TargetListBar';
 import { MovieArtwork } from './movie/MovieArtwork';
@@ -287,6 +292,13 @@ export function SearchView({
   const [filters, setFilters] = useState<DiscoverFilters>(initialFromUrl.filters);
   const [boMode, setBoMode] = useState<BoxOfficeResearchMode>('worldwide');
   const [boDecade, setBoDecade] = useState<BoxOfficeDecadeFilter>('all');
+  // Rating-provider studios keep their own section; the decade follows the user across studios.
+  const [studioSections, setStudioSections] = useState<Record<StudioChartProvider, StudioChartSection>>({
+    imdb: STUDIO_CHARTS.imdb.sections[0],
+    rotten_tomatoes: STUDIO_CHARTS.rotten_tomatoes.sections[0],
+    metascore: STUDIO_CHARTS.metascore.sections[0],
+  });
+  const [studioDecade, setStudioDecade] = useState<StudioChartDecade>('all');
   const [showFilters, setShowFilters] = useState(false);
   const [showGenresDrawer, setShowGenresDrawer] = useState(false);
   const [enrichmentPatches, setEnrichmentPatches] = useState<Record<string, MovieBatchEnrichmentPatch>>({});
@@ -316,6 +328,9 @@ export function SearchView({
   const isSearchMode = trimmedQuery.length > 0;
   const activeMediaType: DiscoverMediaType = filters.mediaType || 'all';
   const isBoxOfficeMode = !isSearchMode && filters.category === 'box_office_top_100';
+  const studioProvider = isSearchMode ? null : studioProviderForCategory(filters.category);
+  const studioSection = studioProvider ? studioSections[studioProvider] : null;
+  const queryClient = useQueryClient();
   const serializedFilters = useMemo(() => serializeDiscoverFiltersKey(filters), [filters]);
 
   const discoverQuery = useInfiniteQuery({
@@ -326,9 +341,34 @@ export function SearchView({
     getNextPageParam: (lastPage, allPages) =>
       allPages.length < (lastPage.totalPages || 1) ? allPages.length + 1 : undefined,
     placeholderData: keepPreviousData,
-    enabled: !isSearchMode && !isBoxOfficeMode,
+    enabled: !isSearchMode && !isBoxOfficeMode && !studioProvider,
     staleTime: 5 * 60_000,
   });
+
+  const studioQueryOptions = (provider: StudioChartProvider, section: StudioChartSection) => ({
+    queryKey: queryKeys.studioChart(lang, provider, section, studioDecade, activeMediaType),
+    queryFn: ({ pageParam, signal }: { pageParam: number; signal: AbortSignal }) =>
+      fetchStudioChartApi(
+        { provider, section, decade: studioDecade, mediaType: activeMediaType, page: pageParam },
+        signal,
+        lang
+      ),
+    initialPageParam: 1,
+    getNextPageParam: (lastPage: { totalPages: number }, allPages: unknown[]) =>
+      allPages.length < (lastPage.totalPages || 1) ? allPages.length + 1 : undefined,
+    staleTime: 30 * 60_000,
+  });
+
+  const studioQuery = useInfiniteQuery({
+    ...studioQueryOptions(studioProvider ?? 'imdb', studioSection ?? 'imdb_top_rated'),
+    placeholderData: keepPreviousData,
+    enabled: Boolean(studioProvider && studioSection),
+  });
+
+  const prefetchStudioSection = (section: StudioChartSection) => {
+    if (!studioProvider) return;
+    void queryClient.prefetchInfiniteQuery(studioQueryOptions(studioProvider, section));
+  };
 
   const boxOfficeQuery = useInfiniteQuery({
     queryKey: queryKeys.boxOffice(lang, boMode, boDecade, activeMediaType),
@@ -352,9 +392,12 @@ export function SearchView({
     staleTime: 5 * 60_000,
   });
 
-  const activeCuratedPages = isBoxOfficeMode
+  const activeCuratedPages = studioProvider
+    ? studioQuery.data?.pages ?? []
+    : isBoxOfficeMode
     ? boxOfficeQuery.data?.pages ?? []
     : discoverQuery.data?.pages ?? [];
+  const studioFirstPage = studioProvider ? studioQuery.data?.pages?.[0] ?? null : null;
   const boMethodologyNote = isBoxOfficeMode
     ? boxOfficeQuery.data?.pages?.[0]?.methodologyNote ?? null
     : null;
@@ -378,18 +421,31 @@ export function SearchView({
     [rawDiscoverMovies, enrichmentPatches]
   );
 
-  const isDiscoverInitialLoading = isBoxOfficeMode
+  const isDiscoverInitialLoading = studioProvider
+    ? studioQuery.isLoading ||
+      (studioQuery.isFetching && !studioQuery.isFetchingNextPage && rawDiscoverMovies.length === 0)
+    : isBoxOfficeMode
     ? boxOfficeQuery.isLoading ||
       (boxOfficeQuery.isFetching && !boxOfficeQuery.isFetchingNextPage && rawDiscoverMovies.length === 0)
     : discoverQuery.isLoading ||
       (discoverQuery.isFetching && !discoverQuery.isFetchingNextPage && rawDiscoverMovies.length === 0);
-  const discoverLoadingMore = isBoxOfficeMode
+  const discoverLoadingMore = studioProvider
+    ? studioQuery.isFetchingNextPage
+    : isBoxOfficeMode
     ? boxOfficeQuery.isFetchingNextPage
     : discoverQuery.isFetchingNextPage;
-  const discoverHasNextPage = isBoxOfficeMode ? boxOfficeQuery.hasNextPage : discoverQuery.hasNextPage;
-  const fetchNextDiscoverPage = isBoxOfficeMode
+  const discoverHasNextPage = studioProvider
+    ? studioQuery.hasNextPage
+    : isBoxOfficeMode
+    ? boxOfficeQuery.hasNextPage
+    : discoverQuery.hasNextPage;
+  const fetchNextDiscoverPage = studioProvider
+    ? studioQuery.fetchNextPage
+    : isBoxOfficeMode
     ? boxOfficeQuery.fetchNextPage
     : discoverQuery.fetchNextPage;
+  // A studio section change keeps the previous rows visible (placeholder) but dims them.
+  const studioShowingStale = Boolean(studioProvider && studioQuery.isPlaceholderData);
   const activeRuntimeCeiling = useMemo(() => {
     if (activeMediaType === 'series') return runtimeBounds.seriesEpisodeMaxMinutes;
     if (activeMediaType === 'animation') return runtimeBounds.animationMaxMinutes;
@@ -487,7 +543,7 @@ export function SearchView({
 
   // Remember discovered items & run non-blocking background batch enrichment
   useEffect(() => {
-    if (isSearchMode || rawDiscoverMovies.length === 0) return;
+    if (isSearchMode || studioProvider || rawDiscoverMovies.length === 0) return;
     onRememberMovies?.(discoverMovies);
 
     const needsEnrichment = discoverMovies.filter((m) => {
@@ -529,7 +585,7 @@ export function SearchView({
       .catch(() => {});
 
     return () => controller.abort();
-  }, [isSearchMode, rawDiscoverMovies, discoverMovies, filters.category, onRememberMovies]);
+  }, [isSearchMode, studioProvider, rawDiscoverMovies, discoverMovies, filters.category, onRememberMovies]);
 
   // Debounce autocomplete query cleanly for TanStack Query
   useEffect(() => {
@@ -794,17 +850,7 @@ export function SearchView({
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)]'
                 }`}
               >
-                {ck === 'top_rated' && <Star className="h-3.5 w-3.5 text-[#F5C518] fill-[#F5C518]" />}
-                {ck === 'imdb_top_100' && <ImdbLogoIcon className="h-3 w-6 inline-block" />}
-                {ck === 'metascore_top_100' && (
-                  <span className="flex h-3.5 w-3.5 items-center justify-center rounded-[2px] bg-[#00CE7A] text-xs font-black text-black">
-                    M
-                  </span>
-                )}
-                {ck === 'rotten_tomatoes' && <RtCertifiedFreshIcon className="h-3.5 w-3.5 inline-block" />}
-                {ck === 'box_office_top_100' && (
-                  <span className="font-mono text-xs font-bold text-emerald-400">$</span>
-                )}
+                {ck === 'top_rated' && <Star className="h-3.5 w-3.5" aria-hidden="true" />}
                 <span>{t.discover.categories[ck]}</span>
               </button>
             );
@@ -1081,7 +1127,8 @@ export function SearchView({
             </div>
           )}
 
-          {/* Primary Category Chips & Dedicated Genres Drawer Trigger */}
+          {/* Primary Category Chips & Dedicated Genres Drawer Trigger (not for rating studios) */}
+          {!studioProvider && (
           <div className="flex flex-wrap items-center gap-2">
             {DISCOVERY_CATEGORIES.map((catId) => {
               const active = filters.category === catId && selectedGenreIds.length === 0;
@@ -1129,9 +1176,10 @@ export function SearchView({
               {showGenresDrawer ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
             </button>
           </div>
+          )}
 
           {/* Dedicated Genres Multi-Select Drawer / Mobile Bottom Sheet */}
-          {showGenresDrawer && (
+          {showGenresDrawer && !studioProvider && (
             <>
               <div
                 aria-hidden="true"
@@ -1510,6 +1558,30 @@ export function SearchView({
             </>
           )}
 
+          {/* Rating-provider studio navigation (IMDb / Rotten Tomatoes / Metascore) */}
+          {studioProvider && studioSection && (
+            <StudioChartNav<StudioChartSection, StudioChartDecade>
+              sections={STUDIO_CHARTS[studioProvider].sections.map((id) => ({
+                id,
+                label: t.search.studio.sections[id],
+              }))}
+              activeSection={studioSection}
+              onSectionChange={(id) => setStudioSections((prev) => ({ ...prev, [studioProvider]: id }))}
+              onSectionIntent={prefetchStudioSection}
+              sectionAria={`${t.discover.categories[filters.category]} · ${t.search.studio.sectionAria}`}
+              decades={STUDIO_CHARTS[studioProvider].decades.map((id) => ({
+                id,
+                label: t.search.studio.decades[id],
+              }))}
+              activeDecade={studioDecade}
+              onDecadeChange={setStudioDecade}
+              decadeAria={t.search.studio.decadeAria}
+              methodologyNote={studioFirstPage?.methodologyNote ?? null}
+              unsupportedLabel={t.search.studio.unsupportedLabel}
+              unsupported={STUDIO_CHARTS[studioProvider].unsupported.map((id) => t.search.studio.unsupported[id])}
+            />
+          )}
+
           {/* Box Office Research Mode Controls */}
           {isBoxOfficeMode && (
             <div className="cp-surface space-y-3 rounded-xl p-3.5 sm:p-4">
@@ -1616,19 +1688,25 @@ export function SearchView({
             )
           ) : discoverMovies.length === 0 ? (
             <div className="cp-surface rounded-2xl p-8 text-center">
-              <p className="text-sm text-[var(--text-secondary)]">{t.discover.empty}</p>
+              <p className="text-sm text-[var(--text-secondary)]">
+                {studioFirstPage?.unavailableReason || t.discover.empty}
+              </p>
             </div>
           ) : (
             <div className="space-y-6">
               {/* If active category is a studio chart, render in Vertical List Rows */}
               {CHART_KEYS.includes(filters.category) ? (
-                <div className="space-y-3">
+                <div
+                  className={`space-y-3 transition-opacity duration-150 ${studioShowingStale ? 'opacity-60' : ''}`}
+                  aria-busy={studioShowingStale || undefined}
+                >
                   {discoverMovies.map((movie, idx) => (
                     <MovieChartRow
                       key={movie.id}
                       movie={movie}
                       rank={movie.chartRank ?? idx + 1}
                       chartCategory={filters.category}
+                      studioSection={studioSection ?? undefined}
                       boxOfficeMode={boMode}
                       lang={lang}
                       lists={lists}

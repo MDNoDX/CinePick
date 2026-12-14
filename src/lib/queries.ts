@@ -11,6 +11,9 @@ import {
   suggestMoviesApi,
 } from './api/client';
 import type {
+  StudioChartDecade,
+  StudioChartProvider,
+  StudioChartSection,
   BoxOfficeDecadeFilter,
   BoxOfficeResearchMode,
   BoxOfficeResearchResponse,
@@ -78,6 +81,13 @@ export const queryKeys = {
     decade: BoxOfficeDecadeFilter,
     mediaType: DiscoverMediaType = 'all'
   ) => ['boxOffice', lang, mode, decade, mediaType] as const,
+  studioChart: (
+    lang: AppLanguage,
+    provider: StudioChartProvider,
+    section: StudioChartSection,
+    decade: StudioChartDecade,
+    mediaType: DiscoverMediaType
+  ) => ['studioChart', lang, provider, section, decade, mediaType] as const,
   health: () => ['systemHealth'] as const,
   genres: () => ['genres'] as const,
   runtimeBounds: () => ['runtimeBounds'] as const,

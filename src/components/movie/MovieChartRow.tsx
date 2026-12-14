@@ -6,6 +6,7 @@ import type {
   MovieList,
   MovieSummary,
   MovieUserState,
+  StudioChartSection,
 } from '../../types/movie';
 import {
   formatMoneyCompact,
@@ -31,6 +32,8 @@ interface MovieChartRowProps {
   rank: number;
   chartCategory: DiscoverFilters['category'];
   boxOfficeMode?: BoxOfficeResearchMode;
+  /** Active rating-studio section; switches the row to that section's primary metric. */
+  studioSection?: StudioChartSection;
   lang: AppLanguage;
   lists: MovieList[];
   userState: MovieUserState | null;
@@ -48,6 +51,7 @@ export function MovieChartRow({
   rank,
   chartCategory,
   boxOfficeMode = 'worldwide',
+  studioSection,
   lang,
   userState,
   userRating,
@@ -212,7 +216,9 @@ export function MovieChartRow({
             </div>
 
             {/* Provider-specific details depending on chartCategory */}
-            {chartCategory === 'metascore_top_100' ? (
+            {studioSection ? (
+              <StudioMetrics movie={movie} section={studioSection} lang={lang} />
+            ) : chartCategory === 'metascore_top_100' ? (
               <div className="flex flex-wrap items-center gap-2 pt-0.5">
                 {metascore?.value != null && (
                   <MetascoreBadge
@@ -374,5 +380,105 @@ export function MovieChartRow({
         />
       )}
     </>
+  );
+}
+
+
+function formatCount(n: number, lang: AppLanguage): string {
+  return new Intl.NumberFormat(lang === 'uz' ? 'uz-UZ' : 'en-US', {
+    notation: n >= 10_000 ? 'compact' : 'standard',
+    maximumFractionDigits: 1,
+  }).format(n);
+}
+
+function formatAsOf(iso: string, lang: AppLanguage): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 7);
+  return d.toLocaleDateString(lang === 'uz' ? 'uz-UZ' : 'en-US', { year: 'numeric', month: 'short' });
+}
+
+/** Primary metric first, in the units of the selected section; secondary scores after it. */
+function StudioMetrics({
+  movie,
+  section,
+  lang,
+}: {
+  movie: MovieSummary;
+  section: StudioChartSection;
+  lang: AppLanguage;
+}) {
+  const t = COPY[lang].search.studio;
+  const imdb = movie.ratings.find((r) => r.providerId === 'imdb_omdb' && r.isAvailable) ?? null;
+  const rt = movie.ratings.find((r) => r.providerId === 'rotten_tomatoes_critics' && r.isAvailable) ?? null;
+  const mc = movie.ratings.find((r) => r.providerId === 'metacritic_omdb' && r.isAvailable) ?? null;
+  const strong = 'font-mono-num text-sm font-bold text-[var(--text-primary)]';
+  const soft = 'font-mono-num text-xs text-[var(--text-secondary)]';
+  const chip = 'font-mono-num rounded-md border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-2 py-0.5 text-xs text-[var(--text-secondary)]';
+
+  const imdbVotes =
+    imdb?.voteCount != null ? (
+      <span className={section === 'imdb_most_votes' ? strong : soft} title={imdb.voteCount.toLocaleString('en-US')}>
+        {formatCount(imdb.voteCount, lang)} {t.votes}
+      </span>
+    ) : null;
+  const imdbScore =
+    imdb?.value != null ? (
+      <span className={section === 'imdb_top_rated' ? strong : soft}>IMDb {imdb.value.toFixed(1)}</span>
+    ) : null;
+
+  if (section === 'imdb_top_rated' || section === 'imdb_most_votes') {
+    return (
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5">
+        {section === 'imdb_top_rated' ? (
+          <>
+            {imdbScore}
+            {imdbVotes}
+          </>
+        ) : (
+          <>
+            {imdbVotes}
+            {imdbScore}
+          </>
+        )}
+      </div>
+    );
+  }
+
+  const primary = section.startsWith('rt_') ? rt : mc;
+  const reviewCount = primary?.breakdown?.reviewCount ?? null;
+  const byCount = section === 'rt_most_reviewed' || section === 'mc_most_reviews';
+  const scoreText =
+    primary?.value == null
+      ? null
+      : section.startsWith('rt_')
+      ? `${t.tomatometer} ${Math.round(primary.value)}%`
+      : `Metascore ${Math.round(primary.value)}`;
+  const countText = reviewCount != null ? `${reviewCount.toLocaleString('en-US')} ${t.criticReviews}` : null;
+
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5">
+      {byCount ? (
+        <>
+          {countText && <span className={strong}>{countText}</span>}
+          {scoreText && <span className={soft}>{scoreText}</span>}
+        </>
+      ) : (
+        <>
+          {scoreText && <span className={strong}>{scoreText}</span>}
+          {countText && <span className={soft}>{countText}</span>}
+        </>
+      )}
+      {primary?.updatedAt && (
+        <span className="text-xs text-[var(--text-muted)]">
+          {t.asOf} {formatAsOf(primary.updatedAt, lang)}
+        </span>
+      )}
+      {imdb?.value != null && (
+        <span className={chip}>
+          IMDb {imdb.value.toFixed(1)}
+          {imdb.voteCount != null ? ` · ${formatCount(imdb.voteCount, lang)}` : ''}
+        </span>
+      )}
+    </div>
   );
 }
