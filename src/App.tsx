@@ -1,19 +1,20 @@
 import { AnimatePresence, motion } from 'motion/react';
-import { useCallback, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { TopNav } from './components/layout/TopNav';
 import { HomeView } from './components/HomeView';
-import { SearchView } from './components/SearchView';
-import { DuelHubView } from './components/duel/DuelHubView';
-import { SwipeDeckView } from './components/swipe/SwipeDeckView';
-import { FinalSelectionView } from './components/swipe/FinalSelectionView';
-import { AssistantView } from './components/assistant/AssistantView';
-import { ProfileView } from './components/profile/ProfileView';
 import { MovieDetailModal } from './components/movie/MovieDetailModal';
-import { AddCustomMovieModal } from './components/movie/AddCustomMovieModal';
 import { ConfirmDialog } from './components/common/ConfirmDialog';
 import { useCinePickStore } from './hooks/useCinePickStore';
 import { COPY } from './lib/i18n';
 import type { DiscoverFilters } from './types/movie';
+
+const SearchView = lazy(() => import('./components/SearchView').then((m) => ({ default: m.SearchView })));
+const DuelHubView = lazy(() => import('./components/duel/DuelHubView').then((m) => ({ default: m.DuelHubView })));
+const SwipeDeckView = lazy(() => import('./components/swipe/SwipeDeckView').then((m) => ({ default: m.SwipeDeckView })));
+const FinalSelectionView = lazy(() => import('./components/swipe/FinalSelectionView').then((m) => ({ default: m.FinalSelectionView })));
+const AssistantView = lazy(() => import('./components/assistant/AssistantView').then((m) => ({ default: m.AssistantView })));
+const ProfileView = lazy(() => import('./components/profile/ProfileView').then((m) => ({ default: m.ProfileView })));
+const AddCustomMovieModal = lazy(() => import('./components/movie/AddCustomMovieModal').then((m) => ({ default: m.AddCustomMovieModal })));
 
 export default function App() {
   const store = useCinePickStore();
@@ -176,6 +177,7 @@ export default function App() {
       />
 
       <main className={`mx-auto w-full ${fitView ? 'max-w-none px-3' : 'max-w-7xl'} flex-1 px-4 pt-6 sm:px-6 sm:pt-8 lg:px-8`}>
+        <Suspense fallback={<div className="min-h-[60vh]" aria-busy="true" />}>
         <AnimatePresence mode="wait">
           <motion.div
             key={activeStageKey}
@@ -378,12 +380,13 @@ export default function App() {
             )}
           </motion.div>
         </AnimatePresence>
+        </Suspense>
       </main>
 
       <footer className="hidden md:block border-t border-[var(--border-subtle)] py-5 text-center text-xs text-[var(--text-muted)]">
         {lang === 'uz'
-          ? 'CinePick · Shaxsiy kino kashfiyot, duel va AI qaror platformasi'
-          : 'CinePick · Personal Film Discovery, Duel & Decision Platform'}
+          ? 'CinePick · Ma’lumotlar: TMDB, OMDb, Wikidata'
+          : 'CinePick · Data: TMDB, OMDb, Wikidata'}
       </footer>
 
       <MovieDetailModal
@@ -407,6 +410,8 @@ export default function App() {
         onRateDecimal={store.setMovieDecimalRating}
       />
 
+      {customAddOpen && (
+      <Suspense fallback={null}>
       <AddCustomMovieModal
         isOpen={customAddOpen}
         lang={lang}
@@ -417,6 +422,8 @@ export default function App() {
         onClose={() => setCustomAddOpen(false)}
         onAddMovie={store.addToSelection}
       />
+      </Suspense>
+      )}
 
       <ConfirmDialog
         isOpen={Boolean(confirmDialogCopy)}

@@ -1,22 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
   <defs>
-    <linearGradient id="cpGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#7354ff" />
-      <stop offset="50%" stop-color="#e85e92" />
-      <stop offset="100%" stop-color="#eb603c" />
+    <linearGradient id="cpg" x1="10" y1="8" x2="54" y2="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#F4AE4A"/>
+      <stop offset=".55" stop-color="#EC7A4C"/>
+      <stop offset="1" stop-color="#D8607E"/>
     </linearGradient>
-    <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
-      <feGaussianBlur stdDeviation="16" result="blur" />
-      <feComposite in="SourceGraphic" in2="blur" operator="over" />
-    </filter>
   </defs>
-  <rect width="512" height="512" rx="112" fill="#0c0c10" />
-  <g filter="url(#glow)" opacity="0.35">
-    <circle cx="256" cy="256" r="160" fill="url(#cpGrad)" />
-  </g>
-  <path
-    d="M 340 140 C 270 90, 160 120, 130 200 C 100 280, 150 390, 240 400 C 310 408, 370 350, 370 350 L 320 300 C 320 300, 280 340, 230 330 C 180 320, 160 260, 180 220 C 200 180, 270 165, 310 190 Z"
-    fill="url(#cpGrad)"
-  />
-  <polygon points="330,195 385,245 330,295" fill="#faf7f1" />
+  <rect width="64" height="64" rx="15" fill="#100E14"/>
+  <path d="M45.8 20.4A18 18 0 1 0 45.8 43.6" stroke="url(#cpg)" stroke-width="9" stroke-linecap="round"/>
+  <path d="M28.5 24.2v15.6c0 1.2 1.3 1.9 2.3 1.3l12.4-7.8c.9-.6.9-2 0-2.6l-12.4-7.8c-1-.6-2.3.1-2.3 1.3z" fill="url(#cpg)"/>
 </svg>

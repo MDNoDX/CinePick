@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import type { User as FirebaseUser } from 'firebase/auth';
 import type { AppView } from '../../hooks/useCinePickStore';
+import { BrandWordmark } from './BrandMark';
 import { getAutoAvatarStyle } from '../../lib/assets';
 import { type AppLanguage, COPY } from '../../lib/i18n';
 import type { MovieList, ThemeMode, UserProfile } from '../../types/movie';
@@ -94,36 +95,12 @@ export function TopNav({
             onClick={() => onNavigate('home')}
             className="font-display inline-flex min-h-[40px] items-center gap-2 text-lg font-bold tracking-tight text-[var(--text-primary)] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] rounded-md px-1"
           >
-            <svg
-              aria-hidden="true"
-              viewBox="0 0 24 24"
-              className="h-5 w-5 shrink-0 text-[var(--accent)]"
-              fill="none"
-            >
-              <rect
-                x="2.5"
-                y="4"
-                width="19"
-                height="16"
-                rx="4"
-                stroke="currentColor"
-                strokeWidth="1.75"
-              />
-              <path
-                d="M10 8.8L15.6 12L10 15.2V8.8Z"
-                fill="currentColor"
-              />
-              <circle cx="6.2" cy="8" r="0.9" fill="currentColor" opacity="0.65" />
-              <circle cx="6.2" cy="16" r="0.9" fill="currentColor" opacity="0.65" />
-            </svg>
-            <span>
-              Cine<span className="text-[var(--accent)]">Pick</span>
-            </span>
+            <BrandWordmark />
           </button>
 
           {/* Desktop 5-item Navigation */}
           <nav
-            className="hidden md:flex items-center gap-6"
+            className="hidden md:flex items-center gap-1 rounded-2xl bg-[var(--bg-inset)]/60 p-1 ring-1 ring-inset ring-[var(--border-subtle)]"
             aria-label={lang === 'uz' ? 'Asosiy navigatsiya' : 'Primary navigation'}
           >
             {navItems.map((link) => {
@@ -133,23 +110,18 @@ export function TopNav({
                   key={link.id}
                   type="button"
                   onClick={() => onNavigate(link.id)}
-                  className={`relative inline-flex min-h-[40px] items-center px-1 text-sm font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] rounded-sm ${
+                  aria-current={isActive ? 'page' : undefined}
+                  className={`relative inline-flex min-h-[38px] items-center rounded-xl px-3.5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
                     isActive
-                      ? 'text-[var(--text-primary)]'
+                      ? 'cp-selected font-semibold'
                       : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                   }`}
                 >
                   <span>{link.label}</span>
                   {link.id === 'duel' && selectionCount > 0 && (
                     <span className="font-mono-num ml-1.5 text-xs font-semibold text-[var(--accent)]">
-                      ({selectionCount})
+                      {selectionCount}
                     </span>
-                  )}
-                  {isActive && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute bottom-1 left-0 right-0 h-0.5 bg-[var(--accent)] rounded-full"
-                    />
                   )}
                 </button>
               );

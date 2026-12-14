@@ -3,19 +3,19 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>CinePick — Cinema Discovery, Smooth Duel &amp; Assistant</title>
+    <title>CinePick</title>
     <meta
       name="description"
-      content="Cinema discovery, smooth head-to-head duel ranking, 0.0–10.0 decimal rating, and taste-aware Assistant workspace."
+      content="Find, rate and rank films with personal recommendations and an AI movie assistant."
     />
-    <meta property="og:title" content="CinePick — Cinema Discovery, Smooth Duel &amp; Assistant" />
+    <meta property="og:title" content="CinePick" />
     <meta
       property="og:description"
-      content="Cinema discovery, smooth head-to-head duel ranking, 0.0–10.0 decimal rating, and taste-aware Assistant workspace."
+      content="Find, rate and rank films with personal recommendations and an AI movie assistant."
     />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="theme-color" content="#0C0C0E" />
+    <meta name="theme-color" content="#0B0A10" />
     <script>
       (function () {
         try {
@@ -28,12 +28,14 @@
           root.classList.toggle('dark', isDark);
           root.classList.toggle('light', !isDark);
           var meta = document.querySelector('meta[name="theme-color"]');
-          if (meta) meta.setAttribute('content', isDark ? '#0C0C0E' : '#FAF8F4');
+          if (meta) meta.setAttribute('content', isDark ? '#0B0A10' : '#FAF8F4');
         } catch (e) {}
       })();
     </script>
+    <link rel="icon" href="/favicon.ico" sizes="32x32" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <link rel="apple-touch-icon" href="/icon.svg" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link

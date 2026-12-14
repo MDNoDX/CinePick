@@ -1,10 +1,8 @@
 import type { MovieSummary, Rating } from '../types/movie';
 
 export const CINEMA_ASSETS = {
-  fallbackBackdrop: '/src/assets/images/fallback_backdrop_noir_1796662743964.jpg',
-  fallbackPoster: '/src/assets/images/fallback_poster_cinema_1796662744128.jpg',
-  discoverySpotlight: '/src/assets/images/discovery_spotlight_frame_1796662744084.jpg',
-  curatorLounge: '/src/assets/images/curator_lounge_mood_1796662745652.jpg',
+  fallbackBackdrop: '/img/fallback-backdrop.jpg',
+  fallbackPoster: '/img/fallback-poster.jpg',
 } as const;
 
 export type TmdbWidth = 185 | 342 | 500 | 780 | 1280 | 'original';
