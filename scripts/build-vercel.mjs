@@ -55,6 +55,10 @@ fs.writeFileSync(
   JSON.stringify(
     {
       version: 3,
+      crons: [
+        { path: '/api/cron/warm?part=index', schedule: '0 3 * * *' },
+        { path: '/api/cron/warm?part=pools', schedule: '20 3 * * *' },
+      ],
       routes: [
         { src: '^/assets/(.*)$', headers: { 'cache-control': 'public, max-age=31536000, immutable' }, continue: true },
         { src: '^/api/(.*)$', dest: '/api' },

@@ -1,5 +1,6 @@
 import 'dotenv/config';
-import { attachReviewScores, getStudioChart, warmReviewIndex, warmStudioChartPools } from './server/providers/studioCharts.ts';
+import { sanitizeSharedMovie } from './server/lib/shareSanitize.ts';
+import { attachReviewScores, lookupReviewScores, reviewIndexStatus, getStudioChart, warmReviewIndex, warmStudioChartPools } from './server/providers/studioCharts.ts';
 import { isStudioSectionForProvider, STUDIO_DECADES } from './src/lib/studioCharts.ts';
 import express from 'express';
 import { randomBytes } from 'node:crypto';
@@ -13,6 +14,7 @@ import type {
   DiscoverMediaType,
   BoxOfficeResearchMode,
   DiscoverFilters,
+  MovieSummary,
   SharedRankingSnapshot,
   SystemHealthResponse,
 } from './src/types/movie.ts';
@@ -95,6 +97,20 @@ app.use((req, res, next) => {
   }
   next();
 });
+
+// Per-IP limit for creating public shared rankings (6 per minute).
+const shareRateLimitMap = new Map<string, { count: number; resetAt: number }>();
+function checkShareRateLimit(ip: string): boolean {
+  const now = Date.now();
+  const entry = shareRateLimitMap.get(ip);
+  if (!entry || entry.resetAt <= now) {
+    shareRateLimitMap.set(ip, { count: 1, resetAt: now + 60_000 });
+    return true;
+  }
+  if (entry.count >= 6) return false;
+  entry.count += 1;
+  return true;
+}
 
 // Per-IP rate limiter for AI endpoints
 const aiRateLimitMap = new Map<string, { count: number; resetAt: number }>();
@@ -388,6 +404,19 @@ app.get('/api/movies/box-office', async (req, res) => {
     const status = err instanceof UpstreamError ? err.status : 502;
     return res.status(status).json({ error: sanitizeErrorMessage(err) });
   }
+});
+
+// Scheduled warm-up (Vercel Cron). Loads the Wikidata review index or the studio chart pools
+// inside the function time limit; results persist in the provider cache for later instances.
+app.get('/api/cron/warm', async (req, res) => {
+  const secret = process.env.CRON_SECRET;
+  if (!secret || req.headers.authorization !== `Bearer ${secret}`) {
+    return res.status(401).json({ error: 'Unauthorized.' });
+  }
+  const started = Date.now();
+  const work = req.query.part === 'pools' ? warmStudioChartPools() : warmReviewIndex();
+  await Promise.race([work, new Promise((r) => setTimeout(r, 55_000))]);
+  return res.json({ ok: true, part: req.query.part === 'pools' ? 'pools' : 'index', ms: Date.now() - started, index: reviewIndexStatus() });
 });
 
 app.get('/api/movies/studio-chart', async (req, res) => {
@@ -804,6 +833,9 @@ app.post('/api/share', optionalAuth, async (req: AuthRequest, res) => {
     ratingsMap: z.record(z.string(), z.number().min(0).max(10)).default({}),
   });
 
+  if (!checkShareRateLimit(req.ip || 'unknown')) {
+    return res.status(429).json({ error: 'Too many shared rankings. Try again in a minute.' });
+  }
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ error: 'Invalid shared ranking payload.' });
@@ -827,7 +859,13 @@ app.post('/api/share', optionalAuth, async (req: AuthRequest, res) => {
       title: parsed.data.title,
       creatorName: parsed.data.creatorName,
       winnerId: parsed.data.winnerId,
-      items: parsed.data.items,
+      // Public page: keep only checked fields; RT/Metascore come from our own index when known.
+      items: parsed.data.items.map((raw) => {
+        const m = sanitizeSharedMovie(raw as MovieSummary);
+        const known = lookupReviewScores(m.imdbId);
+        const ids = new Set(known.map((r) => r.providerId));
+        return { ...m, ratings: [...m.ratings.filter((r) => !ids.has(r.providerId)), ...known] };
+      }),
       ratingsMap: parsed.data.ratingsMap,
     });
 
@@ -1073,7 +1111,7 @@ async function startServer() {
     console.log(`CinePick server running on http://0.0.0.0:${PORT}`);
     // Studio chart pools are large; build them once in the background after startup.
     setTimeout(() => void warmReviewIndex(), 1_500).unref();
-    setTimeout(() => warmStudioChartPools(), 20_000).unref();
+    setTimeout(() => void warmStudioChartPools(), 20_000).unref();
   });
 }
 

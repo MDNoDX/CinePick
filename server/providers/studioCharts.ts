@@ -403,11 +403,12 @@ const METHODOLOGY: Record<StudioChartSection, { en: string; uz: string }> = {
 };
 
 /** Warms the pools in the background so the first visitor does not pay the cold cost. */
-export function warmStudioChartPools(): void {
-  void getImdbPool('rating')
+export function warmStudioChartPools(): Promise<void> {
+  return getImdbPool('rating')
     .then(() => getImdbPool('votes'))
     .then(() => getReviewPool('rt'))
     .then(() => getReviewPool('mc'))
+    .then(() => undefined)
     .catch(() => undefined);
 }
 
@@ -608,3 +609,8 @@ export function attachReviewScores<T>(payload: T): T {
   return payload;
 }
 
+
+/** Which review indexes are loaded in this instance (for the warm-up route). */
+export function reviewIndexStatus(): { rt: number; mc: number } {
+  return { rt: reviewIndex.rt?.size ?? 0, mc: reviewIndex.mc?.size ?? 0 };
+}

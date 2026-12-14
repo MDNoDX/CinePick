@@ -15,8 +15,9 @@ export function maskSecret(value: string | undefined | null): string | null {
   if (!value) return null;
   const trimmed = value.trim();
   if (!trimmed) return null;
-  if (trimmed.length <= 8) return '••••';
-  return `${trimmed.slice(0, 4)}••••${trimmed.slice(-4)}`;
+  // Public health output: reveal only enough to tell keys apart, never a usable prefix.
+  if (trimmed.length <= 12) return '••••';
+  return `••••${trimmed.slice(-2)}`;
 }
 
 export function sanitizeErrorMessage(err: unknown): string {

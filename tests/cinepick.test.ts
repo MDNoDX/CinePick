@@ -92,7 +92,7 @@ test('TtlCache deduplicates concurrent loads and tracks hits/misses', async () =
 });
 
 test('maskSecret and sanitizeErrorMessage never leak raw credentials', () => {
-  assert.equal(maskSecret('AIzaSyD1234567890ABCD'), 'AIza••••ABCD');
+  assert.equal(maskSecret('AIzaSyD1234567890ABCD'), '••••CD');
   assert.equal(maskSecret(''), null);
 
   const sanitized = sanitizeErrorMessage(
@@ -1286,4 +1286,28 @@ test('studio chart config keeps provider sections independent', async () => {
   assert.ok(STUDIO_CHARTS.rotten_tomatoes.unsupported.includes('rt_certified_fresh'));
   assert.deepEqual(decadeRange('1970s'), { from: 1970, to: 1979 });
   assert.equal(decadeRange('all'), null);
+});
+
+test('shared ranking snapshots keep only checked ratings, links and artwork', async () => {
+  const { sanitizeSharedMovie } = await import('../server/lib/shareSanitize.ts');
+  const m = sanitizeSharedMovie({
+    id: 'x', tmdbId: 1, imdbId: 'javascript:alert(1)', wikidataId: null, sourceProvider: 'tmdb',
+    title: 'T'.repeat(500), originalTitle: 'T', releaseDate: null, releaseYear: 2020, overview: '',
+    runtime: null, genres: [], posterPath: 'https://evil.example/p.jpg', backdropPath: '/abcd1234.jpg',
+    originalLanguage: 'en', popularity: 1,
+    ratings: [
+      { provider: 'IMDb', providerId: 'imdb_omdb', value: 99, displayValue: '', scale: '10', voteCount: null, sourceUrl: null, updatedAt: '', isAvailable: true },
+      { provider: 'RT', providerId: 'rotten_tomatoes_critics', value: 91, displayValue: '', scale: '100', voteCount: null,
+        sourceUrl: 'https://phish.example/rt', updatedAt: '', isAvailable: true, breakdown: { certified: true, reviewCount: 120 } },
+      { provider: 'Fake', providerId: 'web_search', value: 5, displayValue: '', scale: '10', voteCount: null, sourceUrl: null, updatedAt: '', isAvailable: true },
+    ],
+  } as never);
+  assert.equal(m.imdbId, null);
+  assert.equal(m.title.length, 200);
+  assert.equal(m.posterPath, null);
+  assert.equal(m.backdropPath, '/abcd1234.jpg');
+  assert.deepEqual(m.ratings.map((r) => r.providerId), ['rotten_tomatoes_critics']);
+  assert.equal(m.ratings[0].sourceUrl, null);
+  assert.equal(m.ratings[0].breakdown?.certified, undefined);
+  assert.equal(m.ratings[0].breakdown?.reviewCount, 120);
 });
