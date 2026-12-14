@@ -30,7 +30,9 @@ let tableReady: Promise<boolean> | null = null;
 let disabledUntil = 0;
 
 export function isDatabaseConfigured(): boolean {
-  return Boolean(process.env.SQL_HOST && process.env.SQL_DB_NAME);
+  return Boolean(
+    process.env.DATABASE_URL || process.env.POSTGRES_URL || (process.env.SQL_HOST && process.env.SQL_DB_NAME)
+  );
 }
 
 function l2Available(): boolean {
