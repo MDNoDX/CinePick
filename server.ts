@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { sanitizeSharedMovie } from './server/lib/shareSanitize.ts';
+import { warmCinemetaFeeds } from './server/providers/cinemetaFeeds.ts';
 import { attachReviewScores, lookupReviewScores, reviewIndexStatus, getStudioChart, warmReviewIndex, warmStudioChartPools } from './server/providers/studioCharts.ts';
 import { isStudioSectionForProvider, STUDIO_DECADES } from './src/lib/studioCharts.ts';
 import express from 'express';
@@ -451,7 +452,11 @@ app.get('/api/cron/warm', async (req, res) => {
     return res.status(401).json({ error: 'Unauthorized.' });
   }
   const started = Date.now();
-  const work = (req.query.part === 'pools' ? warmStudioChartPools() : warmReviewIndex()).catch(() => undefined);
+  const work = (
+    req.query.part === 'pools'
+      ? warmCinemetaFeeds().then(() => warmStudioChartPools())
+      : warmReviewIndex()
+  ).catch(() => undefined);
   await Promise.race([work, new Promise((r) => setTimeout(r, 55_000))]);
   return res.json({ ok: true, part: req.query.part === 'pools' ? 'pools' : 'index', ms: Date.now() - started, index: reviewIndexStatus() });
 });

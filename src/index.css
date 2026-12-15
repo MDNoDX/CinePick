@@ -342,3 +342,34 @@ html.light .cp-mobile-glass {
 .pb-safe {
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
 }
+
+/* Installed app (iOS standalone / PWA): content runs under the status bar and home
+   indicator, so pad the sticky header and side edges with the device safe areas. */
+.cp-header-glass {
+  padding-top: env(safe-area-inset-top);
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+}
+html {
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+@media (display-mode: standalone) {
+  html,
+  body {
+    overscroll-behavior-y: none;
+  }
+  img {
+    -webkit-touch-callout: none;
+  }
+}
+/* iOS zooms the page when a focused field's text is under 16px. */
+@supports (-webkit-touch-callout: none) {
+  @media (max-width: 767px) {
+    input,
+    select,
+    textarea {
+      font-size: 16px !important;
+    }
+  }
+}

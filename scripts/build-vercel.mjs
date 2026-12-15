@@ -10,6 +10,8 @@ import path from 'node:path';
 const root = path.resolve(import.meta.dirname, '..');
 const out = path.join(root, '.vercel/output');
 const region = process.env.CINEPICK_FUNCTION_REGION || 'sin1'; // Cloud SQL lives in asia-southeast1
+const firebaseProject = JSON.parse(fs.readFileSync(path.join(root, 'firebase-applet-config.json'), 'utf8')).projectId;
+if (!/^[a-z0-9-]+$/.test(firebaseProject)) throw new Error('Invalid Firebase projectId');
 
 fs.rmSync(out, { recursive: true, force: true });
 execSync('npx vite build', { cwd: root, stdio: 'inherit' });
@@ -62,6 +64,9 @@ fs.writeFileSync(
       routes: [
         { src: '^/assets/(.*)$', headers: { 'cache-control': 'public, max-age=31536000, immutable' }, continue: true },
         { src: '^/api/(.*)$', dest: '/api' },
+        // Firebase Auth helper pages served from our own host (needed for redirect sign-in
+        // in the installed iOS app); transparently proxied, not redirected.
+        { src: '^/__/(auth|firebase)/(.*)$', dest: `https://${firebaseProject}.firebaseapp.com/__/$1/$2` },
         { handle: 'filesystem' },
         { src: '^/(.*)$', dest: '/index.html' },
       ],

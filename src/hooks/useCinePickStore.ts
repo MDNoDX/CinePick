@@ -47,7 +47,7 @@ import {
   queryKeys,
 } from '../lib/queries';
 import { COPY } from '../lib/i18n';
-import { auth, logOut, signInWithGoogle } from '../lib/firebase';
+import { auth, completeRedirectSignIn, logOut, signInWithGoogle } from '../lib/firebase';
 import {
   clampDecimalRating,
   clearPersistedState,
@@ -329,6 +329,14 @@ export function useCinePickStore() {
     window.addEventListener('online', handleOnline);
     return () => window.removeEventListener('online', handleOnline);
   }, [replayPendingOutbox]);
+
+  // Installed iOS app signs in by redirect: finish it once after the reload.
+  useEffect(() => {
+    void completeRedirectSignIn().then((error) => {
+      if (error) pushToast(stateRef.current.language === 'uz' ? `Kirish amalga oshmadi: ${error}` : `Sign-in failed: ${error}`, 'warning');
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Sync Firebase Auth & hydrate Cloud SQL PostgreSQL workspace when signed in
   useEffect(() => {

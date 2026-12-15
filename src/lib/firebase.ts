@@ -1,12 +1,43 @@
 import { getApp, getApps, initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider, signInWithPopup, signOut } from 'firebase/auth';
+import { getAuth, getRedirectResult, GoogleAuthProvider, signInWithPopup, signInWithRedirect, signOut } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
 
-const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
+/**
+ * Installed iPhone/iPad app (home-screen PWA): popups open outside the app and never return,
+ * so sign-in uses a redirect. Safari blocks the cross-site storage a redirect via
+ * *.firebaseapp.com needs, so in that mode the app's own host serves /__/auth/* (proxied
+ * to Firebase by the hosting routes) and becomes the authDomain.
+ */
+export const isStandaloneApp =
+  typeof window !== 'undefined' &&
+  (window.matchMedia?.('(display-mode: standalone)').matches ||
+    (navigator as Navigator & { standalone?: boolean }).standalone === true);
+
+const onDeployedHost = typeof window !== 'undefined' && /\.vercel\.app$|^reelduel\./.test(window.location.hostname);
+
+const app = getApps().length
+  ? getApp()
+  : initializeApp(
+      isStandaloneApp && onDeployedHost ? { ...firebaseConfig, authDomain: window.location.host } : firebaseConfig
+    );
 export const auth = getAuth(app);
 export const googleAuthProvider = new GoogleAuthProvider();
 
-export const signInWithGoogle = () => signInWithPopup(auth, googleAuthProvider);
+export const signInWithGoogle = () =>
+  isStandaloneApp && onDeployedHost
+    ? signInWithRedirect(auth, googleAuthProvider)
+    : signInWithPopup(auth, googleAuthProvider);
+
+/** Completes a redirect sign-in after the app reloads; errors are returned, not thrown. */
+export async function completeRedirectSignIn(): Promise<string | null> {
+  if (!isStandaloneApp) return null;
+  try {
+    await getRedirectResult(auth);
+    return null;
+  } catch (err) {
+    return err instanceof Error ? err.message : 'Sign-in failed';
+  }
+}
 export const logOut = () => signOut(auth);
 
 export async function getAuthHeaders(): Promise<HeadersInit> {

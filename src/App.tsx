@@ -239,7 +239,7 @@ export default function App() {
         onSignInGoogle={store.signInWithGoogleAccount}
       />
 
-      <main className={`mx-auto w-full ${fitView ? 'max-w-none px-3' : 'max-w-7xl'} flex-1 px-4 pt-6 sm:px-6 sm:pt-8 lg:px-8`}>
+      <main className={`mx-auto w-full ${fitView ? 'max-w-none px-3' : 'max-w-7xl'} flex-1 px-4 pt-6 pb-[calc(5.5rem+env(safe-area-inset-bottom))] sm:px-6 sm:pt-8 md:pb-10 lg:px-8`}>
         <Suspense
           fallback={
             <div className="flex min-h-[60vh] items-center justify-center" aria-busy="true">

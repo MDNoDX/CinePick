@@ -42,6 +42,9 @@ interface FeedRow {
   genres: string[];
   runtime: number | null;
   rank: number;
+  /** IMDb rating/votes captured when the pool is built, so cold instances need no dataset. */
+  imdbRating: number | null;
+  votes: number;
 }
 
 async function fetchCatalog(type: 'movie' | 'series', skip: number): Promise<CinemetaMeta[]> {
@@ -69,6 +72,8 @@ function toRow(m: CinemetaMeta, type: 'movie' | 'series', rank: number): FeedRow
     genres: (m.genres || m.genre || []).slice(0, 4),
     runtime: Number.isFinite(runtime) && runtime > 0 ? runtime : null,
     rank,
+    imdbRating: null,
+    votes: 0,
   };
 }
 
@@ -90,15 +95,37 @@ async function loadPool(): Promise<FeedRow[]> {
       }
     });
   }
+  // Attach IMDb rating and votes from the official dataset (waits for it: this runs rarely).
+  await Promise.race([ensureImdbRatingsIndex(), new Promise((r) => setTimeout(r, 40_000))]);
+  for (const row of rows) {
+    const hit = lookupImdbRatingSync(row.imdbId);
+    if (hit) {
+      row.imdbRating = hit.rating;
+      row.votes = hit.votes;
+    }
+  }
   return rows;
 }
 
-function getPool(): Promise<FeedRow[]> {
+// Short in-memory fallback: a pool built without IMDb data is not persisted, but must not be
+// rebuilt on every request either.
+let poolMemo: { rows: FeedRow[]; until: number } | null = null;
+
+async function getPool(): Promise<FeedRow[]> {
+  if (poolMemo && poolMemo.until > Date.now()) return poolMemo.rows;
+  const rows = await loadPersistedPool();
+  const complete = rows.filter((r) => r.votes > 0).length >= 50;
+  if (rows.length > 0) poolMemo = { rows, until: Date.now() + (complete ? 30 : 10) * 60_000 };
+  return rows;
+}
+
+function loadPersistedPool(): Promise<FeedRow[]> {
   return cachedProviderLoad<FeedRow[]>({
     provider: 'cinemeta',
-    entityId: 'top-feed:v1',
+    entityId: 'top-feed:v2',
     dataType: 'search', // fresh 6h: popularity moves daily
-    isValid: (rows) => Array.isArray(rows) && rows.length >= 100,
+    // Only keep pools built with IMDb data, otherwise Popular cannot rank.
+    isValid: (rows) => Array.isArray(rows) && rows.length >= 100 && rows.filter((r) => r.votes > 0).length >= 50,
     loader: loadPool,
   });
 }
@@ -111,8 +138,9 @@ export async function getCinemetaFeed(options: {
   mediaType: DiscoverMediaType;
   page: number;
 }): Promise<{ results: MovieSummary[]; totalPages: number }> {
-  const [pool] = await Promise.all([getPool(), Promise.race([ensureImdbRatingsIndex(), new Promise((r) => setTimeout(r, 2500))])]);
-  const votes = (id: string) => lookupImdbRatingSync(id)?.votes ?? 0;
+  const pool = await getPool();
+  const votesById = new Map(pool.map((r) => [r.imdbId, r.votes]));
+  const votes = (id: string) => lookupImdbRatingSync(id)?.votes ?? votesById.get(id) ?? 0;
 
   let rows = pool.filter((r) =>
     options.mediaType === 'all'
@@ -149,7 +177,8 @@ export async function getCinemetaFeed(options: {
   const totalPages = Math.max(1, Math.min(10, Math.ceil(rows.length / PAGE_SIZE)));
   const page = Math.min(Math.max(1, options.page), totalPages);
   const results = rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map((r): MovieSummary => {
-    const imdb = lookupImdbRatingSync(r.imdbId);
+    const live = lookupImdbRatingSync(r.imdbId);
+    const imdb = live ?? (r.imdbRating !== null ? { rating: r.imdbRating, votes: r.votes } : null);
     return {
       id: `imdb:${r.imdbId}`,
       tmdbId: null,
@@ -172,4 +201,8 @@ export async function getCinemetaFeed(options: {
     };
   });
   return { results, totalPages };
+}
+
+export function warmCinemetaFeeds(): Promise<void> {
+  return getPool().then(() => undefined).catch(() => undefined);
 }
