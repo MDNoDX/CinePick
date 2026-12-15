@@ -1288,7 +1288,8 @@ export async function discoverMovies(
   // Without TMDB: live popularity feeds from Cinemeta keep Trending / Popular / Now Playing distinct.
   const plainFeed =
     !filters.genreId && !(filters.genreIds && filters.genreIds.length) && !filters.yearFrom && !filters.yearTo &&
-    !filters.minRuntime && !filters.maxRuntime && !needsBlockingRatings;
+    !filters.minRuntime && !filters.maxRuntime && !filters.runtimeTargetMinutes && !filters.minRating &&
+    !filters.language && (!filters.sortBy || filters.sortBy === 'popularity.desc') && !needsBlockingRatings;
   if (plainFeed && isCinemetaFeed(filters.category)) {
     try {
       const feed = await getCinemetaFeed({
