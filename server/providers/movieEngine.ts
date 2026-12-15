@@ -1,3 +1,4 @@
+import { getCinemetaFeed, isCinemetaFeed } from './cinemetaFeeds.ts';
 import { safeDecode } from '../lib/http.ts';
 import type {
   BoxOfficeDecadeFilter,
@@ -153,7 +154,7 @@ export async function suggestMoviesFast(
 ): Promise<{
   results: MovieSummary[];
   totalResults: number;
-  provider: 'tmdb' | 'wikidata' | 'google_search';
+  provider: 'tmdb' | 'wikidata' | 'google_search' | 'cinemeta';
   fallbackNotice: string | null;
 }> {
   const clean = query.trim();
@@ -205,7 +206,7 @@ export async function searchMovies(
 ): Promise<{
   results: MovieSummary[];
   totalResults: number;
-  provider: 'tmdb' | 'wikidata' | 'google_search';
+  provider: 'tmdb' | 'wikidata' | 'google_search' | 'cinemeta';
   fallbackNotice: string | null;
 }> {
   if (isTmdbConfigured()) {
@@ -1183,7 +1184,7 @@ export async function discoverMovies(
 ): Promise<{
   results: MovieSummary[];
   totalPages: number;
-  provider: 'tmdb' | 'wikidata' | 'google_search';
+  provider: 'tmdb' | 'wikidata' | 'google_search' | 'cinemeta';
   fallbackNotice: string | null;
 }> {
   const fast = Boolean(options?.fast);
@@ -1281,6 +1282,25 @@ export async function discoverMovies(
       };
     } catch {
       // Fall through cleanly
+    }
+  }
+
+  // Without TMDB: live popularity feeds from Cinemeta keep Trending / Popular / Now Playing distinct.
+  const plainFeed =
+    !filters.genreId && !(filters.genreIds && filters.genreIds.length) && !filters.yearFrom && !filters.yearTo &&
+    !filters.minRuntime && !filters.maxRuntime && !needsBlockingRatings;
+  if (plainFeed && isCinemetaFeed(filters.category)) {
+    try {
+      const feed = await getCinemetaFeed({
+        feed: filters.category,
+        mediaType: filters.mediaType || 'all',
+        page: filters.page ?? 1,
+      });
+      if (feed.results.length > 0) {
+        return { results: feed.results, totalPages: feed.totalPages, provider: 'cinemeta', fallbackNotice: null };
+      }
+    } catch {
+      // Fall through to the curated pool
     }
   }
 

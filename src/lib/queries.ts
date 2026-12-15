@@ -129,7 +129,7 @@ export function fetchSuggestQueryFn(
 ): Promise<{
   results: MovieSummary[];
   totalResults: number;
-  provider: 'tmdb' | 'wikidata' | 'google_search';
+  provider: 'tmdb' | 'wikidata' | 'google_search' | 'cinemeta';
   fallbackNotice: string | null;
 }> {
   return suggestMoviesApi(query, signal, mediaType);
@@ -144,7 +144,7 @@ export function fetchSearchQueryFn(
 ): Promise<{
   results: MovieSummary[];
   totalResults: number;
-  provider: 'tmdb' | 'wikidata' | 'google_search';
+  provider: 'tmdb' | 'wikidata' | 'google_search' | 'cinemeta';
   fallbackNotice: string | null;
 }> {
   return searchMoviesApi(query, page, signal, lang, mediaType);

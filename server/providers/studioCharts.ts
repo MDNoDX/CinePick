@@ -286,7 +286,7 @@ function matchesFilters<T extends PoolTitle>(
   return true;
 }
 
-function imdbRating(imdbId: string, rating: number, votes: number): Rating {
+export function imdbRating(imdbId: string, rating: number, votes: number): Rating {
   return {
     provider: 'IMDb',
     providerId: 'imdb_omdb',

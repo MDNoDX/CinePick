@@ -68,7 +68,7 @@ export async function suggestMoviesApi(
 ): Promise<{
   results: MovieSummary[];
   totalResults: number;
-  provider: 'tmdb' | 'wikidata' | 'google_search';
+  provider: 'tmdb' | 'wikidata' | 'google_search' | 'cinemeta';
   fallbackNotice: string | null;
 }> {
   const params = new URLSearchParams({ q: query });
@@ -86,7 +86,7 @@ export async function searchMoviesApi(
 ): Promise<{
   results: MovieSummary[];
   totalResults: number;
-  provider: 'tmdb' | 'wikidata' | 'google_search';
+  provider: 'tmdb' | 'wikidata' | 'google_search' | 'cinemeta';
   fallbackNotice: string | null;
 }> {
   const params = new URLSearchParams({
@@ -120,7 +120,7 @@ export async function discoverMoviesApi(
 ): Promise<{
   results: MovieSummary[];
   totalPages: number;
-  provider: 'tmdb' | 'wikidata' | 'google_search';
+  provider: 'tmdb' | 'wikidata' | 'google_search' | 'cinemeta';
   fallbackNotice: string | null;
 }> {
   const params = new URLSearchParams();

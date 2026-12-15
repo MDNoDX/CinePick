@@ -180,7 +180,7 @@ export interface BoxOfficeResearchResponse {
   decade: BoxOfficeDecadeFilter;
   results: MovieSummary[];
   totalPages: number;
-  provider: 'tmdb' | 'wikidata' | 'google_search';
+  provider: 'tmdb' | 'wikidata' | 'google_search' | 'cinemeta';
   fallbackNotice: string | null;
   methodologyNote: string;
   referenceYear: number;
