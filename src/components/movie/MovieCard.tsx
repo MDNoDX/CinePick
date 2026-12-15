@@ -36,6 +36,7 @@ import { ImdbRatingModal } from '../common/ImdbRatingModal';
 import {
   ImdbBadge,
   MetascoreBadge,
+  MissingScoreChip,
   PopcornmeterBadge,
   PersonalRatingBadge,
   RottenTomatoesCriticsBadge,
@@ -376,7 +377,13 @@ export function MovieCard({
                 />
               )}
               {rtAudienceRating?.value != null && <PopcornmeterBadge score={rtAudienceRating.value} lang={lang} />}
+              {rtRating?.value == null && primaryRating?.value != null && (
+                <MissingScoreChip kind="rt" isSeries={movie.mediaType === 'series'} lang={lang} />
+              )}
               {metascoreRating?.value != null && <MetascoreBadge score={metascoreRating.value} lang={lang} />}
+              {metascoreRating?.value == null && primaryRating?.value != null && (
+                <MissingScoreChip kind="mc" isSeries={movie.mediaType === 'series'} lang={lang} />
+              )}
 
               {onRateDecimal ? (
                 <button

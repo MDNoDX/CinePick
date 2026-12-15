@@ -328,3 +328,39 @@ export function StudioRatingStrip({
     </div>
   );
 }
+
+/**
+ * Muted placeholder for a score that open sources do not provide for this title.
+ * Says why on hover/focus instead of silently leaving the slot out.
+ */
+export function MissingScoreChip({
+  kind,
+  isSeries = false,
+  lang = 'en',
+}: {
+  kind: 'rt' | 'mc';
+  isSeries?: boolean;
+  lang?: Lang;
+}) {
+  const uz = lang === 'uz';
+  const name = kind === 'rt' ? 'Rotten Tomatoes Tomatometer' : 'Metascore';
+  const reason = isSeries
+    ? uz
+      ? `${name}: bu serial uchun ochiq manbalarda baho yo'q (RT va Metacritic seriallarni ko'pincha mavsum bo'yicha baholaydi, ochiq API bermaydi).`
+      : `${name}: no open-source score for this series (RT and Metacritic often score series per season and offer no public API).`
+    : uz
+    ? `${name}: bu film uchun ochiq manbalarda baho topilmadi.`
+    : `${name}: no score found in open sources for this title.`;
+  return (
+    <span
+      tabIndex={0}
+      role="img"
+      aria-label={reason}
+      title={reason}
+      className={`${chipBase} cursor-help opacity-55 grayscale focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]`}
+    >
+      {kind === 'rt' ? <RtFreshTomatoIcon /> : <MetascoreBox score={null} />}
+      <span className="font-mono-num text-[var(--text-muted)]">—</span>
+    </span>
+  );
+}
