@@ -115,7 +115,8 @@ export function MovieArtwork({
         sizes={srcSet ? resolvedSizes : undefined}
         alt={alt}
         referrerPolicy="no-referrer"
-        loading={priority || compact ? 'eager' : 'lazy'}
+        loading={priority ? 'eager' : 'lazy'}
+        fetchPriority={priority ? 'high' : 'auto'}
         decoding="async"
         onLoad={() => setLoadedSrc(effectiveSrc)}
         onError={() => {
