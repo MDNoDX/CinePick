@@ -173,6 +173,16 @@ export function useCinePickStore() {
   const [authReady, setAuthReady] = useState(false);
   const [cloudSyncing, setCloudSyncing] = useState(false);
   const authUserRef = useRef<FirebaseUser | null>(null);
+  const authGenRef = useRef(0);
+  /** Resets this device's workspace (memory, disk, pending writes); keeps theme and language. */
+  const wipeLocalWorkspace = useCallback(() => {
+    const keep = { theme: stateRef.current.theme, language: stateRef.current.language };
+    stateRef.current = { ...DEFAULT_PERSISTED_STATE, ...keep };
+    setState(stateRef.current);
+    clearOutbox();
+    writeWorkspaceOwner(null);
+    void clearPersistedState();
+  }, []);
   authUserRef.current = authUser;
   const outboxReplayLockRef = useRef(false);
 
@@ -382,29 +392,38 @@ export function useCinePickStore() {
   useEffect(() => {
     if (!hydrated) return;
     const unsub = onAuthStateChanged(auth, async (user) => {
+      const previousUser = authUserRef.current;
       setAuthUser(user);
       authUserRef.current = user;
       setAuthReady(true);
-      if (!user) return;
+      // Every auth change starts a new generation; stale async work below stops at its next await.
+      const gen = ++authGenRef.current;
+      const stale = () => gen !== authGenRef.current;
+
+      if (!user) {
+        // Signed out (also in other tabs): drop the account's workspace from memory and disk.
+        if (previousUser) wipeLocalWorkspace();
+        return;
+      }
+
+      // Ownership check runs synchronously, before any network call. Data owned by another
+      // account, or signed-in data with no owner marker, is never merged into this account.
+      const owner = readWorkspaceOwner();
+      const foreign = owner ? owner !== user.uid : Boolean(stateRef.current.userProfile);
+      if (foreign) wipeLocalWorkspace();
+      writeWorkspaceOwner(user.uid);
 
       setCloudSyncing(true);
       try {
         await replayPendingOutbox();
+        if (stale()) return;
         let boot = await bootstrapCloudWorkspaceApi();
+        if (stale()) return;
         const cloudHasData =
           Object.keys(boot.movieUserStates).length > 0 ||
           boot.lists.some((l) => l.items.length > 0) ||
           boot.assistantConversations.length > 0;
 
-        // Local data belongs to a guest, to this user, or to another account on this device.
-        const owner = readWorkspaceOwner();
-        const foreign = Boolean(owner && owner !== user.uid);
-        if (foreign) {
-          const keep = { theme: stateRef.current.theme, language: stateRef.current.language };
-          stateRef.current = { ...DEFAULT_PERSISTED_STATE, ...keep };
-          setState(stateRef.current);
-        }
-        writeWorkspaceOwner(user.uid);
         const cur = stateRef.current;
         const localHasData =
           Object.keys(cur.movieUserStates).length > 0 ||
@@ -413,12 +432,15 @@ export function useCinePickStore() {
 
         if (!cloudHasData && localHasData) {
           boot = (await migrateGuestStateToCloudApi(cur)) as typeof boot;
+          if (stale()) return;
         } else if (cloudHasData && localHasData) {
           // Both sides have data: add only what the cloud lacks; never overwrite cloud entries.
           const extra = guestOnlyAdditions(cur, boot);
           if (extra) {
             await importCloudBackupApi(extra, 'merge');
+            if (stale()) return;
             boot = await bootstrapCloudWorkspaceApi();
+            if (stale()) return;
           }
         }
 
@@ -467,7 +489,7 @@ export function useCinePickStore() {
       } catch {
         // Keep local workspace accessible if network temporarily fails
       } finally {
-        setCloudSyncing(false);
+        if (!stale()) setCloudSyncing(false);
       }
     });
 
@@ -488,13 +510,10 @@ export function useCinePickStore() {
 
   const signOutAccount = useCallback(async () => {
     try {
+      authGenRef.current += 1; // stop any in-flight bootstrap
       clearOutbox();
+      wipeLocalWorkspace();
       await logOut();
-      // Don't leave this account's workspace on the device for the next person who signs in.
-      const keep = { theme: stateRef.current.theme, language: stateRef.current.language };
-      await clearPersistedState();
-      writeWorkspaceOwner(null);
-      setState({ ...DEFAULT_PERSISTED_STATE, ...keep });
       pushToast(stateRef.current.language === 'uz' ? 'Hisobdan chiqdingiz' : 'Signed out', 'info');
     } catch {
       // ignore
