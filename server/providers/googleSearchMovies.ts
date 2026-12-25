@@ -4,6 +4,8 @@ import { createHash } from 'node:crypto';
 import type { Movie, MovieSummary, Rating, WebSourceLink } from '../../src/types/movie.ts';
 import { movieCache } from '../lib/cache.ts';
 import { fetchJsonWithRetry, sanitizeErrorMessage } from '../lib/http.ts';
+import { lookupImdbRatingSync } from './imdbRatings.ts';
+import { imdbRating, lookupReviewScores } from './studioCharts.ts';
 
 interface GroundedSearchMovieRaw {
   title?: string;
@@ -162,6 +164,16 @@ function parseScoreNumber(val: unknown): number | null {
   return null;
 }
 
+/** Replaces web-search scores with the official IMDb dataset and the Wikidata review index when known. */
+function preferOfficialRatings(ratings: Rating[], imdbId: string | null): Rating[] {
+  if (!imdbId) return ratings;
+  const official: Rating[] = [...lookupReviewScores(imdbId)];
+  const hit = lookupImdbRatingSync(imdbId);
+  if (hit) official.push(imdbRating(imdbId, hit.rating, hit.votes));
+  if (!official.length) return ratings;
+  return ratings.map((r) => official.find((o) => o.providerId === r.providerId && o.isAvailable) ?? r);
+}
+
 function buildRatingsFromGrounded(
   raw: GroundedSearchMovieRaw,
   imdbId: string | null,
@@ -181,10 +193,12 @@ function buildRatingsFromGrounded(
   const parsedRtAudience = parseScoreNumber(raw.rottenTomatoesAudience);
   const parsedMeta = parseScoreNumber(raw.metascore);
 
-  const hasImdb = parsedImdb !== null && parsedImdb > 0 && parsedImdb <= 10;
-  const hasRtCritics = parsedRtCritics !== null && parsedRtCritics >= 0 && parsedRtCritics <= 100;
-  const hasRtAudience = parsedRtAudience !== null && parsedRtAudience >= 0 && parsedRtAudience <= 100;
-  const hasMeta = parsedMeta !== null && parsedMeta >= 0 && parsedMeta <= 100;
+  // A model-extracted score is shown only when the search cited that provider's own site.
+  const cited = (domain: string) => sources.some((s) => s.uri.includes(domain));
+  const hasImdb = parsedImdb !== null && parsedImdb > 0 && parsedImdb <= 10 && cited('imdb.com');
+  const hasRtCritics = parsedRtCritics !== null && parsedRtCritics >= 0 && parsedRtCritics <= 100 && cited('rottentomatoes.com');
+  const hasRtAudience = parsedRtAudience !== null && parsedRtAudience >= 0 && parsedRtAudience <= 100 && cited('rottentomatoes.com');
+  const hasMeta = parsedMeta !== null && parsedMeta >= 0 && parsedMeta <= 100 && cited('metacritic.com');
 
   const unavailableLabel = lang === 'uz' ? "Ma'lumot mavjud emas" : 'Unavailable';
   const missLabel = lang === 'uz' ? 'Qidiruvda topilmadi' : 'Not found in web search';
@@ -340,7 +354,7 @@ Return ONLY valid JSON matching this schema (use null when a score/fact is NOT f
       posterPath = w?.originalimage?.source || w?.thumbnail?.source || null;
     }
 
-    const ratings = buildRatingsFromGrounded(parsed, imdbId, groundedRes.sources, lang);
+    const ratings = preferOfficialRatings(buildRatingsFromGrounded(parsed, imdbId, groundedRes.sources, lang), imdbId);
     const defaultNoSynopsis = lang === 'uz' ? "Qisqacha ma'lumot mavjud emas." : 'No synopsis available yet.';
     const movie: Movie = {
       id: params.id || makeStableId(title, year, imdbId),

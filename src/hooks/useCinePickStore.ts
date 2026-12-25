@@ -118,6 +118,29 @@ function applyThemeToDocument(theme: ThemeMode) {
   }
 }
 
+/** Local (guest) entries the cloud workspace does not have yet, shaped for a merge import. */
+function guestOnlyAdditions(
+  local: PersistedState,
+  cloud: { lists: PersistedState['lists']; movieUserStates: PersistedState['movieUserStates'] }
+): Record<string, unknown> | null {
+  const movieUserStates = Object.fromEntries(
+    Object.entries(local.movieUserStates).filter(([id]) => !cloud.movieUserStates[id])
+  );
+  const isDefault = (id: string) => id === 'default-list' || id.startsWith('default-');
+  const lists = local.lists
+    .map((list) => {
+      const match = cloud.lists.find((c) => c.id === list.id || (isDefault(list.id) && isDefault(c.id)));
+      if (!match) return list;
+      const known = new Set(match.items.map((i) => i.movieId));
+      const items = list.items.filter((i) => !known.has(i.movieId));
+      // Keep the cloud list's own name and ranking; only append new items.
+      return items.length ? { ...match, items } : null;
+    })
+    .filter((l): l is NonNullable<typeof l> => l !== null);
+  if (!Object.keys(movieUserStates).length && !lists.length) return null;
+  return { movieUserStates, lists };
+}
+
 export function useCinePickStore() {
   const [hydrated, setHydrated] = useState(false);
   const [state, setState] = useState<PersistedState>(DEFAULT_PERSISTED_STATE);
@@ -364,6 +387,13 @@ export function useCinePickStore() {
 
         if (!cloudHasData && localHasData) {
           boot = (await migrateGuestStateToCloudApi(cur)) as typeof boot;
+        } else if (cloudHasData && localHasData) {
+          // Both sides have data: add only what the cloud lacks; never overwrite cloud entries.
+          const extra = guestOnlyAdditions(cur, boot);
+          if (extra) {
+            await importCloudBackupApi(extra, 'merge');
+            boot = await bootstrapCloudWorkspaceApi();
+          }
         }
 
         setState((prev) => {

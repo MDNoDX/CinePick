@@ -873,6 +873,8 @@ export async function streamAssistantChat(params: {
   researchDossiers?: AssistantMovieDossier[];
   spoilerFree?: boolean;
   onToken: (delta: string) => void;
+  /** Stops reading the model stream once the client disconnects. */
+  signal?: AbortSignal;
 }): Promise<{
   reply: string;
   recommendedMovieIds: string[];
@@ -971,6 +973,7 @@ RULES:
       let sentLength = 0;
 
       for await (const chunk of responseStream) {
+        if (params.signal?.aborted) break;
         const piece = chunk.text || '';
         if (!piece) continue;
         fullRaw += piece;

@@ -84,13 +84,29 @@ function splitDisplayName(name?: string | null): { firstName: string; lastName: 
   };
 }
 
+const userRecordMemo = new Map<string, { row: typeof users.$inferSelect; until: number }>();
+
 export async function ensureUserRecord(decoded: DecodedIdToken) {
   try {
     const email = decoded.email || `${decoded.uid}@cinepick.local`;
     const { firstName, lastName } = splitDisplayName(decoded.name);
     const avatarUrl = typeof decoded.picture === 'string' ? decoded.picture : '';
 
+    const memo = userRecordMemo.get(decoded.uid);
+    if (memo && memo.until > Date.now() && memo.row.email === email) return memo.row;
+
     const [existing] = await db.select().from(users).where(eq(users.uid, decoded.uid)).limit(1);
+    // Write only when something actually changed (this runs on every authenticated request).
+    if (
+      existing &&
+      existing.email === email &&
+      (existing.firstName || !firstName) &&
+      (existing.lastName || !lastName) &&
+      (existing.avatarUrl || !avatarUrl)
+    ) {
+      userRecordMemo.set(decoded.uid, { row: existing, until: Date.now() + 5 * 60_000 });
+      return existing;
+    }
     if (existing) {
       const [updated] = await db
         .update(users)
@@ -378,6 +394,7 @@ export async function updateUserProfile(
     if (typeof patch.bio === 'string') updateSet.bio = patch.bio.trim().slice(0, 300);
 
     const [updated] = await db.update(users).set(updateSet).where(eq(users.id, userId)).returning();
+    userRecordMemo.clear();
     return {
       uid: updated.uid,
       email: updated.email,
@@ -423,6 +440,7 @@ export async function updateUserSettings(
     if (patch.savedMovies) updateSet.savedMoviesJson = patch.savedMovies.slice(0, 200);
 
     await db.update(users).set(updateSet).where(eq(users.id, userId));
+    userRecordMemo.clear();
   } catch (error) {
     throw new Error('Failed to update user settings.', { cause: error });
   }
@@ -867,6 +885,7 @@ export async function importUserSnapshot(
       if (snapshot.activeListId) settingsSet.activeListId = snapshot.activeListId;
 
       await tx.update(users).set(settingsSet).where(eq(users.id, userId));
+      userRecordMemo.clear();
 
       if (Array.isArray(snapshot.lists)) {
         for (let idx = 0; idx < snapshot.lists.length; idx++) {

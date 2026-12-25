@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import { sanitizeSharedMovie } from './server/lib/shareSanitize.ts';
 import { warmCinemetaFeeds } from './server/providers/cinemetaFeeds.ts';
+import { consumeAiQuota } from './server/lib/aiQuota.ts';
 import { attachReviewScores, lookupReviewScores, reviewIndexStatus, getStudioChart, warmReviewIndex, warmStudioChartPools } from './server/providers/studioCharts.ts';
 import { isStudioSectionForProvider, STUDIO_DECADES } from './src/lib/studioCharts.ts';
 import express from 'express';
@@ -699,6 +700,9 @@ app.post('/api/ai/recommend', async (req, res) => {
   if (!checkAiRateLimit(ip)) {
     return res.status(429).json({ error: 'Too many AI requests. Please retry in a minute.' });
   }
+  if (!(await consumeAiQuota(ip))) {
+    return res.status(429).json({ error: 'Daily AI limit reached. Please try again tomorrow.' });
+  }
 
   const schema = z.object({
     candidates: z.array(MovieSummarySchema).min(1).max(20),
@@ -766,6 +770,9 @@ app.post('/api/ai/chat', async (req, res) => {
   if (!checkAiRateLimit(ip)) {
     return res.status(429).json({ error: 'Too many AI requests. Please retry in a minute.' });
   }
+  if (!(await consumeAiQuota(ip))) {
+    return res.status(429).json({ error: 'Daily AI limit reached. Please try again tomorrow.' });
+  }
 
   const parsed = ChatPayloadSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -799,6 +806,9 @@ app.post('/api/ai/chat/stream', async (req, res) => {
   if (!checkAiRateLimit(ip)) {
     return res.status(429).json({ error: 'Too many AI requests. Please retry in a minute.' });
   }
+  if (!(await consumeAiQuota(ip))) {
+    return res.status(429).json({ error: 'Daily AI limit reached. Please try again tomorrow.' });
+  }
 
   const parsed = ChatPayloadSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -810,7 +820,11 @@ app.post('/api/ai/chat/stream', async (req, res) => {
   res.setHeader('Connection', 'keep-alive');
   res.flushHeaders();
 
+  // Stop model work and writes once the client goes away.
+  const aborter = new AbortController();
+  res.on('close', () => aborter.abort());
   const sendEvent = (payload: Record<string, unknown>) => {
+    if (aborter.signal.aborted || res.writableEnded) return;
     res.write(`data: ${JSON.stringify(payload)}\n\n`);
   };
 
@@ -831,6 +845,7 @@ app.post('/api/ai/chat/stream', async (req, res) => {
       researchDossiers,
       spoilerFree: parsed.data.spoilerFree,
       onToken: (delta) => sendEvent({ type: 'token', delta }),
+      signal: aborter.signal,
     });
 
     sendEvent({
@@ -844,7 +859,7 @@ app.post('/api/ai/chat/stream', async (req, res) => {
   } catch (err) {
     sendEvent({ type: 'error', error: sanitizeErrorMessage(err) });
   } finally {
-    res.end();
+    if (!res.writableEnded) res.end();
   }
 });
 
@@ -852,6 +867,9 @@ app.post('/api/ai/parse-query', async (req, res) => {
   const ip = req.ip || 'local';
   if (!checkAiRateLimit(ip)) {
     return res.status(429).json({ error: 'Too many AI requests. Please retry in a minute.' });
+  }
+  if (!(await consumeAiQuota(ip))) {
+    return res.status(429).json({ error: 'Daily AI limit reached. Please try again tomorrow.' });
   }
 
   const schema = z.object({
