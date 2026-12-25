@@ -42,15 +42,25 @@ export async function consumeAiQuota(clientKey: string): Promise<boolean> {
   if (!isDatabaseConfigured() || Date.now() < disabledUntil) return true;
   if (!(await ensureTable())) return true;
   try {
-    const { rows } = await createPool().query<{ bucket: string; count: number }>(
-      `INSERT INTO ai_quota (bucket, day, count) VALUES ($1, CURRENT_DATE, 1), ('global', CURRENT_DATE, 1)
-       ON CONFLICT (bucket, day) DO UPDATE SET count = ai_quota.count + 1
-       RETURNING bucket, count`,
-      [bucketFor(clientKey)]
+    // Count the client first; touch the global budget only for requests that pass,
+    // so one client cannot drain the shared budget with rejected calls.
+    const { rows } = await createPool().query<{ client_count: number | null; global_count: number | null }>(
+      `WITH c AS (
+         INSERT INTO ai_quota (bucket, day, count) VALUES ($1, CURRENT_DATE, 1)
+         ON CONFLICT (bucket, day) DO UPDATE SET count = ai_quota.count + 1
+           WHERE ai_quota.count < $2
+         RETURNING count
+       ), g AS (
+         INSERT INTO ai_quota (bucket, day, count)
+         SELECT 'global', CURRENT_DATE, 1 FROM c
+         ON CONFLICT (bucket, day) DO UPDATE SET count = ai_quota.count + 1
+           WHERE ai_quota.count < $3
+         RETURNING count
+       )
+       SELECT (SELECT count FROM c) AS client_count, (SELECT count FROM g) AS global_count`,
+      [bucketFor(clientKey), PER_CLIENT_DAILY, GLOBAL_DAILY]
     );
-    const client = rows.find((r) => r.bucket !== 'global')?.count ?? 0;
-    const global = rows.find((r) => r.bucket === 'global')?.count ?? 0;
-    return client <= PER_CLIENT_DAILY && global <= GLOBAL_DAILY;
+    return rows[0]?.client_count != null && rows[0]?.global_count != null;
   } catch {
     disabledUntil = Date.now() + 60_000;
     return true;

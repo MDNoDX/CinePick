@@ -118,6 +118,23 @@ function applyThemeToDocument(theme: ThemeMode) {
   }
 }
 
+const OWNER_KEY = 'cinepick:workspace-owner';
+function readWorkspaceOwner(): string | null {
+  try {
+    return localStorage.getItem(OWNER_KEY);
+  } catch {
+    return null;
+  }
+}
+function writeWorkspaceOwner(uid: string | null) {
+  try {
+    if (uid) localStorage.setItem(OWNER_KEY, uid);
+    else localStorage.removeItem(OWNER_KEY);
+  } catch {
+    // storage unavailable
+  }
+}
+
 /** Local (guest) entries the cloud workspace does not have yet, shaped for a merge import. */
 function guestOnlyAdditions(
   local: PersistedState,
@@ -379,6 +396,15 @@ export function useCinePickStore() {
           boot.lists.some((l) => l.items.length > 0) ||
           boot.assistantConversations.length > 0;
 
+        // Local data belongs to a guest, to this user, or to another account on this device.
+        const owner = readWorkspaceOwner();
+        const foreign = Boolean(owner && owner !== user.uid);
+        if (foreign) {
+          const keep = { theme: stateRef.current.theme, language: stateRef.current.language };
+          stateRef.current = { ...DEFAULT_PERSISTED_STATE, ...keep };
+          setState(stateRef.current);
+        }
+        writeWorkspaceOwner(user.uid);
         const cur = stateRef.current;
         const localHasData =
           Object.keys(cur.movieUserStates).length > 0 ||
@@ -464,6 +490,11 @@ export function useCinePickStore() {
     try {
       clearOutbox();
       await logOut();
+      // Don't leave this account's workspace on the device for the next person who signs in.
+      const keep = { theme: stateRef.current.theme, language: stateRef.current.language };
+      await clearPersistedState();
+      writeWorkspaceOwner(null);
+      setState({ ...DEFAULT_PERSISTED_STATE, ...keep });
       pushToast(stateRef.current.language === 'uz' ? 'Hisobdan chiqdingiz' : 'Signed out', 'info');
     } catch {
       // ignore

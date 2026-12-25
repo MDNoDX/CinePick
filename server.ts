@@ -700,9 +700,6 @@ app.post('/api/ai/recommend', async (req, res) => {
   if (!checkAiRateLimit(ip)) {
     return res.status(429).json({ error: 'Too many AI requests. Please retry in a minute.' });
   }
-  if (!(await consumeAiQuota(ip))) {
-    return res.status(429).json({ error: 'Daily AI limit reached. Please try again tomorrow.' });
-  }
 
   const schema = z.object({
     candidates: z.array(MovieSummarySchema).min(1).max(20),
@@ -721,6 +718,9 @@ app.post('/api/ai/recommend', async (req, res) => {
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ error: 'Invalid AI recommendation payload.' });
+  }
+  if (!(await consumeAiQuota(ip))) {
+    return res.status(429).json({ error: 'Daily AI limit reached. Please try again tomorrow.' });
   }
 
   try {
@@ -770,13 +770,13 @@ app.post('/api/ai/chat', async (req, res) => {
   if (!checkAiRateLimit(ip)) {
     return res.status(429).json({ error: 'Too many AI requests. Please retry in a minute.' });
   }
-  if (!(await consumeAiQuota(ip))) {
-    return res.status(429).json({ error: 'Daily AI limit reached. Please try again tomorrow.' });
-  }
 
   const parsed = ChatPayloadSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ error: 'Invalid AI chat payload.' });
+  }
+  if (!(await consumeAiQuota(ip))) {
+    return res.status(429).json({ error: 'Daily AI limit reached. Please try again tomorrow.' });
   }
 
   try {
@@ -806,13 +806,13 @@ app.post('/api/ai/chat/stream', async (req, res) => {
   if (!checkAiRateLimit(ip)) {
     return res.status(429).json({ error: 'Too many AI requests. Please retry in a minute.' });
   }
-  if (!(await consumeAiQuota(ip))) {
-    return res.status(429).json({ error: 'Daily AI limit reached. Please try again tomorrow.' });
-  }
 
   const parsed = ChatPayloadSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ error: 'Invalid AI chat payload.' });
+  }
+  if (!(await consumeAiQuota(ip))) {
+    return res.status(429).json({ error: 'Daily AI limit reached. Please try again tomorrow.' });
   }
 
   res.setHeader('Content-Type', 'text/event-stream');
@@ -868,9 +868,6 @@ app.post('/api/ai/parse-query', async (req, res) => {
   if (!checkAiRateLimit(ip)) {
     return res.status(429).json({ error: 'Too many AI requests. Please retry in a minute.' });
   }
-  if (!(await consumeAiQuota(ip))) {
-    return res.status(429).json({ error: 'Daily AI limit reached. Please try again tomorrow.' });
-  }
 
   const schema = z.object({
     query: z.string().trim().min(2).max(300),
@@ -880,6 +877,9 @@ app.post('/api/ai/parse-query', async (req, res) => {
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ error: 'Enter a descriptive movie search query (2–300 chars).' });
+  }
+  if (!(await consumeAiQuota(ip))) {
+    return res.status(429).json({ error: 'Daily AI limit reached. Please try again tomorrow.' });
   }
 
   try {
