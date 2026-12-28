@@ -176,6 +176,9 @@ export function useCinePickStore() {
   const authGenRef = useRef(0);
   /** Resets this device's workspace (memory, disk, pending writes); keeps theme and language. */
   const wipeLocalWorkspace = useCallback(() => {
+    authGenRef.current += 1; // invalidates in-flight bootstrap, merge and assistant streams
+    assistantAbortRef.current?.abort();
+    assistantAbortRef.current = null;
     const keep = { theme: stateRef.current.theme, language: stateRef.current.language };
     stateRef.current = { ...DEFAULT_PERSISTED_STATE, ...keep };
     setState(stateRef.current);
@@ -396,22 +399,25 @@ export function useCinePickStore() {
       setAuthUser(user);
       authUserRef.current = user;
       setAuthReady(true);
-      // Every auth change starts a new generation; stale async work below stops at its next await.
-      const gen = ++authGenRef.current;
-      const stale = () => gen !== authGenRef.current;
+      // Owner of the local data: the cloud profile uid stored with the data itself, else the
+      // device marker. True guest data has neither.
+      const dataOwner = stateRef.current.userProfile?.uid || readWorkspaceOwner();
 
       if (!user) {
         // Signed out (also in other tabs): drop the account's workspace from memory and disk.
-        if (previousUser) wipeLocalWorkspace();
+        if (previousUser || dataOwner) wipeLocalWorkspace();
+        authGenRef.current += 1;
         return;
       }
 
-      // Ownership check runs synchronously, before any network call. Data owned by another
-      // account, or signed-in data with no owner marker, is never merged into this account.
-      const owner = readWorkspaceOwner();
-      const foreign = owner ? owner !== user.uid : Boolean(stateRef.current.userProfile);
-      if (foreign) wipeLocalWorkspace();
+      // Ownership check runs synchronously, before any network call: another account's data
+      // (or this tab switching accounts) is wiped, never merged into this account.
+      const switched = Boolean(previousUser && previousUser.uid !== user.uid);
+      if (switched || (dataOwner && dataOwner !== user.uid)) wipeLocalWorkspace();
       writeWorkspaceOwner(user.uid);
+      // Every auth change starts a new generation; stale async work below stops at its next await.
+      const gen = ++authGenRef.current;
+      const stale = () => gen !== authGenRef.current;
 
       setCloudSyncing(true);
       try {
@@ -510,8 +516,6 @@ export function useCinePickStore() {
 
   const signOutAccount = useCallback(async () => {
     try {
-      authGenRef.current += 1; // stop any in-flight bootstrap
-      clearOutbox();
       wipeLocalWorkspace();
       await logOut();
       pushToast(stateRef.current.language === 'uz' ? 'Hisobdan chiqdingiz' : 'Signed out', 'info');
@@ -1865,6 +1869,9 @@ export function useCinePickStore() {
 
       const controller = new AbortController();
       assistantAbortRef.current = controller;
+      // Results of a stream started before a sign-out / account switch are dropped.
+      const streamGen = authGenRef.current;
+      const streamStale = () => streamGen !== authGenRef.current;
       setAssistantStreamingConvId(convId);
 
       let accumulatedText = '';
@@ -1911,6 +1918,7 @@ export function useCinePickStore() {
           {
             signal: controller.signal,
             onToken: (delta) => {
+              if (streamStale()) return;
               accumulatedText += delta;
               setState((prev) => ({
                 ...prev,
@@ -1927,6 +1935,7 @@ export function useCinePickStore() {
               }));
             },
             onDone: (res) => {
+              if (streamStale()) return;
               const finalContent = res.reply || accumulatedText;
               const finalMsg: AssistantMessage = {
                 id: assistantMsgId,
@@ -1968,6 +1977,7 @@ export function useCinePickStore() {
               }
             },
             onError: (errMsg) => {
+              if (streamStale()) return;
               setState((prev) => ({
                 ...prev,
                 assistantConversations: prev.assistantConversations.map((c) =>
@@ -1992,6 +2002,7 @@ export function useCinePickStore() {
           }
         );
       } catch (err) {
+        if (streamStale()) return;
         const isAbort = err instanceof Error && err.name === 'AbortError';
         const fallbackErr = isAbort
           ? accumulatedText || (cur.language === 'uz' ? "To'xtatildi." : 'Generation stopped.')
