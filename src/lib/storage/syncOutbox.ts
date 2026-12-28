@@ -120,7 +120,9 @@ export type OutboxExecutors = Record<OutboxMutationKind, (payload: unknown) => P
 export async function replaySyncOutbox(
   executors: OutboxExecutors,
   storage?: OutboxStorageLike,
-  ownerUid?: string
+  ownerUid?: string,
+  /** Returns true once the signed-in account changed: replay stops and writes nothing more. */
+  isStale: () => boolean = () => false
 ): Promise<{ syncedCount: number; remainingCount: number }> {
   // Never replay another account's queued writes: entries owned by someone else are dropped.
   const queue = loadOutbox(storage).filter(
@@ -137,6 +139,7 @@ export async function replaySyncOutbox(
     const entry = queue[i];
     const exec = executors[entry.kind];
     if (!exec) continue;
+    if (isStale()) return { syncedCount, remainingCount: 0 };
 
     try {
       await exec(entry.payload);
@@ -154,6 +157,7 @@ export async function replaySyncOutbox(
     }
   }
 
+  if (isStale()) return { syncedCount, remainingCount: 0 };
   saveOutbox(remaining, storage);
   return { syncedCount, remainingCount: remaining.length };
 }

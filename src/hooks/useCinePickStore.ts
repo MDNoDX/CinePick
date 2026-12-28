@@ -361,7 +361,7 @@ export function useCinePickStore() {
         'duel-taste': async (payload) => {
           await recordCloudDuelTasteApi(payload as DuelTasteEvent);
         },
-      }, undefined, owner.uid);
+      }, undefined, owner.uid, () => auth.currentUser?.uid !== owner.uid || authUserRef.current?.uid !== owner.uid);
       if (syncedCount > 0) {
         const msg = COPY[stateRef.current.language].profile.queuedSyncToast.replace(
           '{count}',
@@ -401,7 +401,9 @@ export function useCinePickStore() {
       setAuthReady(true);
       // Owner of the local data: the cloud profile uid stored with the data itself, else the
       // device marker. True guest data has neither.
-      const dataOwner = stateRef.current.userProfile?.uid || readWorkspaceOwner();
+      const profileOwner = stateRef.current.userProfile?.uid || null;
+      const markerOwner = readWorkspaceOwner();
+      const dataOwner = profileOwner || markerOwner;
 
       if (!user) {
         // Signed out (also in other tabs): drop the account's workspace from memory and disk.
@@ -413,7 +415,8 @@ export function useCinePickStore() {
       // Ownership check runs synchronously, before any network call: another account's data
       // (or this tab switching accounts) is wiped, never merged into this account.
       const switched = Boolean(previousUser && previousUser.uid !== user.uid);
-      if (switched || (dataOwner && dataOwner !== user.uid)) wipeLocalWorkspace();
+      const foreignOwner = [profileOwner, markerOwner].some((o) => o && o !== user.uid);
+      if (switched || foreignOwner) wipeLocalWorkspace();
       writeWorkspaceOwner(user.uid);
       // Every auth change starts a new generation; stale async work below stops at its next await.
       const gen = ++authGenRef.current;
@@ -2042,7 +2045,10 @@ export function useCinePickStore() {
   const updateProfileFields = useCallback(
     async (patch: Partial<Pick<UserProfile, 'username' | 'firstName' | 'lastName' | 'avatarUrl' | 'bio'>>) => {
       if (authUser) {
+        const uid = authUser.uid;
         const updated = await updateCloudProfileApi(patch);
+        // Ignore the answer if the account changed while the request was in flight.
+        if (authUserRef.current?.uid !== uid || (updated.uid && updated.uid !== uid)) return updated;
         setState((prev) => ({
           ...prev,
           userProfile: updated,
