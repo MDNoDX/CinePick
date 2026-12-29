@@ -126,7 +126,35 @@ function createClient(apiKey: string): GoogleGenAI {
   });
 }
 
-async function runWithKeyPool<T>(task: (ai: GoogleGenAI, model: string) => Promise<T>): Promise<T> {
+export interface KeyPoolAttempt {
+  /** Aborts when the attempt's deadline passes or the caller's signal aborts. Pass it to the SDK config. */
+  signal: AbortSignal;
+  /** Streaming calls: call on the first received chunk to stop the "no response" deadline. */
+  markProgress: () => void;
+}
+
+interface KeyPoolOptions {
+  /** Try the fast model first (short structured tasks). */
+  preferFast?: boolean;
+  /** Max wait for a response (or first stream chunk) per attempt. */
+  timeoutMs?: number;
+  /** Caller cancellation, e.g. the client disconnected. */
+  signal?: AbortSignal;
+}
+
+// When a model stops answering in time, skip it for a while instead of making every request wait for it.
+const SLOW_MODEL_SKIP_MS = 5 * 60_000;
+const slowModelUntil = new Map<string, number>();
+
+function isAbortError(err: unknown): boolean {
+  const e = err as { name?: string; message?: string } | null;
+  return Boolean(e && (e.name === 'AbortError' || e.name === 'TimeoutError' || /aborted|timed? ?out/i.test(e.message || '')));
+}
+
+async function runWithKeyPool<T>(
+  task: (ai: GoogleGenAI, model: string, attempt: KeyPoolAttempt) => Promise<T>,
+  options: KeyPoolOptions = {}
+): Promise<T> {
   const pool = syncKeyPool();
   if (pool.length === 0) {
     throw new UpstreamError(
@@ -150,23 +178,50 @@ async function runWithKeyPool<T>(task: (ai: GoogleGenAI, model: string) => Promi
     );
   }
 
-  const primaryModel = getActiveGeminiModel();
-  const fallbackModel = getGeminiModelChain().find((m) => m !== primaryModel) || primaryModel;
+  const fullChain = getGeminiModelChain(Boolean(options.preferFast));
+  const healthy = fullChain.filter((m) => (slowModelUntil.get(m) || 0) <= now);
+  const chain = (healthy.length > 0 ? healthy : fullChain).slice(0, 2);
+  const timeoutMs = options.timeoutMs ?? 25_000;
   let lastError: unknown;
 
   for (const slot of eligible) {
     for (let attempt = 0; attempt < 2; attempt++) {
-      const model = attempt === 0 ? primaryModel : fallbackModel;
+      if (options.signal?.aborted) throw lastError ?? new Error('Request aborted');
+      const model = chain[Math.min(attempt, chain.length - 1)];
+      const controller = new AbortController();
+      let timer: ReturnType<typeof setTimeout> | null = setTimeout(() => controller.abort(new Error('Gemini response timed out')), timeoutMs);
+      const onParentAbort = () => controller.abort(new Error('Request aborted'));
+      options.signal?.addEventListener('abort', onParentAbort, { once: true });
+      const markProgress = () => {
+        if (timer) clearTimeout(timer);
+        timer = null;
+      };
       try {
         const ai = createClient(slot.key);
-        const result = await task(ai, model);
+        const result = await task(ai, model, { signal: controller.signal, markProgress });
         slot.lastSuccessAt = new Date().toISOString();
         slot.lastError = null;
         slot.failures = 0;
         slot.cooldownUntil = 0;
+        slowModelUntil.delete(model);
         return result;
       } catch (err) {
         lastError = err;
+        if (options.signal?.aborted) throw err;
+        if (controller.signal.aborted || isAbortError(err)) {
+          // The model did not answer in time: not the key's fault. Skip this model for a while and
+          // move to the next one; a second timeout means Gemini is too slow right now.
+          slowModelUntil.set(model, Date.now() + SLOW_MODEL_SKIP_MS);
+          if (attempt === 1 || chain.length < 2) {
+            throw new UpstreamError(
+              'Gemini',
+              504,
+              "AI javobi juda uzoq cho'zildi. Bir ozdan keyin qayta urinib ko'ring.",
+              true
+            );
+          }
+          continue;
+        }
         const msg = sanitizeErrorMessage(err);
         slot.lastError = msg;
         slot.failures += 1;
@@ -188,6 +243,9 @@ async function runWithKeyPool<T>(task: (ai: GoogleGenAI, model: string) => Promi
         if (attempt === 0) {
           await new Promise((r) => setTimeout(r, 250));
         }
+      } finally {
+        if (timer) clearTimeout(timer);
+        options.signal?.removeEventListener('abort', onParentAbort);
       }
     }
   }
@@ -465,11 +523,12 @@ STRICT RULES:
     2
   );
 
-  const result = await runWithKeyPool(async (ai, model) => {
+  const result = await runWithKeyPool(async (ai, model, attempt) => {
     const response = await ai.models.generateContent({
       model,
       contents: userPayload,
       config: {
+        abortSignal: attempt.signal,
         systemInstruction,
         thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
         responseMimeType: 'application/json',
@@ -587,7 +646,7 @@ STRICT RULES:
       cached: false,
       generatedAt: new Date().toISOString(),
     };
-  });
+  }, { timeoutMs: 30_000 });
 
   aiCache.set(cacheKey, result, 1000 * 60 * 10);
   return result;
@@ -745,11 +804,12 @@ CRITICAL RULES:
   };
 
   try {
-    return await runWithKeyPool(async (ai, model) => {
+    return await runWithKeyPool(async (ai, model, attempt) => {
       const response = await ai.models.generateContent({
         model,
         contents: promptContent,
         config: {
+          abortSignal: attempt.signal,
           systemInstruction,
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           responseMimeType: 'application/json',
@@ -786,7 +846,7 @@ CRITICAL RULES:
       });
 
       return normalizeChatResult((response.text ?? '').trim(), model);
-    });
+    }, { timeoutMs: 30_000 });
   } catch (err) {
     const metaKey = process.env.META_LLAMA_API_KEY?.trim();
     if (!metaKey) throw err;
@@ -827,11 +887,12 @@ export async function generateConversationTitle(message: string, lang: 'en' | 'u
   if (!ready) return fallback;
 
   try {
-    return await runWithKeyPool(async (ai, model) => {
+    return await runWithKeyPool(async (ai, model, attempt) => {
       const response = await ai.models.generateContent({
         model,
         contents: clean.slice(0, 300),
         config: {
+          abortSignal: attempt.signal,
           systemInstruction:
             lang === 'uz'
               ? "Berilgan kino so'roviga 3-5 so'zli qisqa, tushunarli sarlavha tuzing. Faqat sarlavhani yozing, qo'shtirnoqsiz."
@@ -841,7 +902,7 @@ export async function generateConversationTitle(message: string, lang: 'en' | 'u
       });
       const out = (response.text ?? '').trim().replace(/^["']|["']$/g, '');
       return out ? out.slice(0, 56) : fallback;
-    });
+    }, { preferFast: true, timeoutMs: 10_000 });
   } catch {
     return fallback;
   }
@@ -959,11 +1020,12 @@ RULES:
   );
 
   try {
-    return await runWithKeyPool(async (ai, model) => {
+    return await runWithKeyPool(async (ai, model, attempt) => {
       const responseStream = await ai.models.generateContentStream({
         model,
         contents: promptContent,
         config: {
+          abortSignal: attempt.signal,
           systemInstruction,
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         },
@@ -973,6 +1035,7 @@ RULES:
       let sentLength = 0;
 
       for await (const chunk of responseStream) {
+        attempt.markProgress();
         if (params.signal?.aborted) break;
         const piece = chunk.text || '';
         if (!piece) continue;
@@ -1023,7 +1086,7 @@ RULES:
         learnedMemoryNote,
         modelUsed: model,
       };
-    });
+    }, { timeoutMs: 20_000, signal: params.signal });
   } catch (err) {
     const fallback = await chatWithCurator({
       ...params,
@@ -1152,11 +1215,12 @@ Faqat toza JSON qaytar: { "overviewUz": "...", "awardsUz": "..." | null }.`;
 
     if (geminiReady) {
       try {
-        const res = await runWithKeyPool(async (ai, model) => {
+        const res = await runWithKeyPool(async (ai, model, attempt) => {
           const response = await ai.models.generateContent({
             model,
             contents: prompt,
             config: {
+              abortSignal: attempt.signal,
               systemInstruction: sys,
               thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
               responseMimeType: 'application/json',
@@ -1171,7 +1235,7 @@ Faqat toza JSON qaytar: { "overviewUz": "...", "awardsUz": "..." | null }.`;
             },
           });
           return parseJsonText((response.text ?? '').trim());
-        });
+        }, { preferFast: true, timeoutMs: 20_000 });
         if (res) {
           translated = { ...res, translationMethod: 'gemini' };
         }
@@ -1405,12 +1469,12 @@ RULES:
 - runtimeTargetMinutes: approximate duration target in 30-minute increments (30, 60, 90, 120, 150, 180).
 - explanation: 1 concise English sentence summarizing the applied filters.`;
 
-  const result = await runWithKeyPool(async (ai) => {
-    const model = 'gemini-4-hydrogen';
+  const result = await runWithKeyPool(async (ai, model, attempt) => {
     const response = await ai.models.generateContent({
       model,
       contents: cleanQuery,
       config: {
+        abortSignal: attempt.signal,
         systemInstruction,
         thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         responseMimeType: 'application/json',
@@ -1555,7 +1619,7 @@ RULES:
       explanation,
       modelUsed: model,
     };
-  });
+  }, { preferFast: true, timeoutMs: 12_000 });
 
   aiCache.set(cacheKey, result, 1000 * 60 * 30);
   return result;

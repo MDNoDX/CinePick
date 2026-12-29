@@ -118,6 +118,8 @@ async function runFastGroundedSearch(prompt: string): Promise<{ text: string; so
         contents: prompt,
         config: {
           tools: [{ googleSearch: {} }],
+          // A hung model must not hold the whole request until the platform timeout.
+          abortSignal: AbortSignal.timeout(15_000),
         },
       });
 
